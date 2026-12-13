@@ -1,0 +1,58 @@
+diff --git a/bsd/kern/kern_mman.c b/bsd/kern/kern_mman.c
+--- a/bsd/kern/kern_mman.c
++++ b/bsd/kern/kern_mman.c
+@@ -122,6 +122,7 @@
+ #include <kern/host.h>
+ #include <kern/task.h>
+ #include <kern/page_decrypt.h>
++#include <pexpert/pexpert.h>
+ 
+ #include <IOKit/IOReturn.h>
+ #include <IOKit/IOBSD.h>
+@@ -1382,16 +1383,46 @@ madvise_sanitize(
+ 	return vm_sanitize_addr_size(addr_u, len_u, VM_SANITIZE_CALLER_MADVISE,
+ 	           user_map, VM_SANITIZE_FLAGS_SIZE_ZERO_FALLTHROUGH, start, end, size);
+ }
+ 
++static int
++fuxi_no_madvise_free_mode(void)
++{
++	static int cached = -1;
++	int mode = __atomic_load_n(&cached, __ATOMIC_RELAXED);
++	if (__improbable(mode < 0)) {
++		unsigned arg = 0;
++		if (!PE_parse_boot_argn("fuxi-no-madvise-free", &arg, sizeof(arg))) {
++			arg = 0;
++		}
++		mode = (int)arg;
++		__atomic_store_n(&cached, mode, __ATOMIC_RELAXED);
++	}
++	return mode;
++}
++
+ int
+ madvise(__unused proc_t p, struct madvise_args *uap, __unused int32_t *retval)
+ {
+ 	vm_map_t user_map;
+ 	mach_vm_offset_t start, end;
+ 	mach_vm_size_t size;
+ 	vm_behavior_t new_behavior;
+ 	kern_return_t   result;
+ 
++	if (__improbable(uap->behav == MADV_FREE_REUSABLE ||
++	    uap->behav == MADV_FREE_REUSE ||
++	    uap->behav == MADV_FREE)) {
++		const int fuxi_mode = fuxi_no_madvise_free_mode();
++		if (fuxi_mode >= 2) {
++			return 0;
++		}
++		if (fuxi_mode == 1 && p != NULL &&
++		    (strcmp(p->p_comm, "SpringBoard") == 0 ||
++		     strcmp(p->p_comm, "backboardd") == 0)) {
++			return 0;
++		}
++	}
++
+ 	user_map = current_map();
+ 
+ 	result = madvise_sanitize(user_map, uap->addr, uap->len, &start, &end, &size);

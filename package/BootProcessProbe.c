@@ -42,7 +42,7 @@ extern uint64_t recount_thread_time_mach(struct thread *thread);
 #define PROC_ALLPROCLIST (1U << 0)
 #define PROC_NOWAITTRANS (1U << 2)
 
-#define FUXI_TOP_CPU 5
+#define FUXI_TOP_CPU 10
 #define FUXI_TOP_MEM 5
 #define FUXI_WATCHED 8
 #define FUXI_PREV_SLOTS 512
@@ -367,7 +367,7 @@ scan_proc(proc_t p, void *arg)
 			}
 		}
 		const uint64_t delta = prev_thr_delta(tid, now_cpu, ctx->gen);
-		{
+		if (!(st & TH_IDLE)) {
 			const uint32_t cs = thread->c_switch;
 			unsigned slot = (unsigned)(tid * 2654435761u) % FUXI_CSW_SLOTS, probes = 0;
 			while (gCsw[slot].tid && gCsw[slot].tid != tid && probes++ < 16) slot = (slot + 1) % FUXI_CSW_SLOTS;
@@ -392,7 +392,7 @@ scan_proc(proc_t p, void *arg)
 				void *uth = get_bsdthread_info(thread); if (uth) { char tn[64] = ""; bsd_getthreadname(uth, tn); strlcpy(gSampBest[c].tn, tn, sizeof(gSampBest[c].tn)); }
 			}
 		}
-		if (delta) {
+		if (delta && !(st & TH_IDLE)) {
 			struct fuxi_cpu_row crow;
 			memset(&crow, 0, sizeof(crow));
 			strlcpy(crow.name, name ? name : "?", sizeof(crow.name));
