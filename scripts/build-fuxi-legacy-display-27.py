@@ -185,6 +185,48 @@ def adapt_fuxi_legacy_display(source):
     (single/multi-pipe VIG/DMA, CTL 0..3, dynamic boot IOVA/stride, video and command-mode
     CTL_FLUSH / CTL_START self-test) without modifying the upstream GopFramebuffer submodule.
     """
+    # Anchors that changed in GopFramebuffer f39d82b (still supporting 2bb3503 when UP1213_GOP=0):
+    # Each entry may be (old_str, new_str) or ([old_v1, old_v2, ...], new_str).
+    f39d82b_start_direct = (
+        '    void startDirect() {\n'
+        '        unsigned mode=0;PE_parse_boot_argn("dpu-scanout",&mode,sizeof(mode));\n'
+        '        if(mode<2 || !&native_ufs_dpu_map || !&native_ufs_dpu_state || !(native_ufs_dpu_state>>31) || !primary)return;\n'
+        '        IODeviceMemory *memory=IODeviceMemory::withRange(0xae01000,0x8f000);\n'
+        '        mdpMap=memory?memory->map(kIOMapAnywhere|kIOMapInhibitCache):nullptr;\n'
+        '        if(memory)memory->release();\n'
+        '        directPages=static_cast<uint64_t *>(IOMallocData(8192*sizeof(uint64_t)));\n'
+        '        IOWorkLoop *loop=getWorkLoop();\n'
+        '        latchTimer=loop?IOTimerEventSource::timerEventSource(this,&NativeLegacyDisplay::latchFired):nullptr;\n'
+        '        fenceTimer=loop?IOTimerEventSource::timerEventSource(this,&NativeLegacyDisplay::fenceFired):nullptr;\n'
+        '        const bool addedFence=fenceTimer && loop && loop->addEventSource(fenceTimer)==kIOReturnSuccess;\n'
+        '        const bool addedLatch=addedFence && latchTimer && loop->addEventSource(latchTimer)==kIOReturnSuccess;\n'
+        '        if(!mdpMap || !directPages || !addedLatch) {\n'
+        '            if(addedLatch)loop->removeEventSource(latchTimer);\n'
+        '            if(addedFence)loop->removeEventSource(fenceTimer);\n'
+        '            OSSafeReleaseNULL(mdpMap);OSSafeReleaseNULL(latchTimer);OSSafeReleaseNULL(fenceTimer);\n'
+        '            if(directPages){IOFreeData(directPages,8192*sizeof(uint64_t));directPages=nullptr;}\n'
+        '            return;\n'
+        '        }\n'
+        '        mdp=reinterpret_cast<volatile uint32_t *>(mdpMap->getVirtualAddress());'
+    )
+    old_start_direct = (
+        '    void startDirect() {\n'
+        '        unsigned mode=0;PE_parse_boot_argn("dpu-scanout",&mode,sizeof(mode));\n'
+        '        if(mode<2 || !&native_ufs_dpu_map || !&native_ufs_dpu_state || !(native_ufs_dpu_state>>31) || !primary)return;\n'
+        '        IODeviceMemory *memory=IODeviceMemory::withRange(0xae01000,0x8f000);\n'
+        '        mdpMap=memory?memory->map(kIOMapAnywhere|kIOMapInhibitCache):nullptr;\n'
+        '        if(memory)memory->release();\n'
+        '        directPages=static_cast<uint64_t *>(IOMallocData(8192*sizeof(uint64_t)));\n'
+        '        IOWorkLoop *loop=getWorkLoop();\n'
+        '        latchTimer=loop?IOTimerEventSource::timerEventSource(this,&NativeLegacyDisplay::latchFired):nullptr;\n'
+        '        fenceTimer=loop?IOTimerEventSource::timerEventSource(this,&NativeLegacyDisplay::fenceFired):nullptr;\n'
+        '        if(!mdpMap || !directPages || !latchTimer || !fenceTimer || loop->addEventSource(fenceTimer)!=kIOReturnSuccess || loop->addEventSource(latchTimer)!=kIOReturnSuccess) {\n'
+        '            OSSafeReleaseNULL(mdpMap);OSSafeReleaseNULL(latchTimer);OSSafeReleaseNULL(fenceTimer);\n'
+        '            if(directPages){IOFreeData(directPages,8192*sizeof(uint64_t));directPages=nullptr;}\n'
+        '            return;\n'
+        '        }\n'
+        '        mdp=reinterpret_cast<volatile uint32_t *>(mdpMap->getVirtualAddress());'
+    )
     replacements = [
         (
             'extern "C" {volatile uint32_t native_legacy_direct[14]; volatile uint64_t native_legacy_last_display_wait;}',
@@ -266,22 +308,7 @@ def adapt_fuxi_legacy_display(source):
             '    }',
         ),
         (
-            '    void startDirect() {\n'
-            '        unsigned mode=0;PE_parse_boot_argn("dpu-scanout",&mode,sizeof(mode));\n'
-            '        if(mode<2 || !&native_ufs_dpu_map || !&native_ufs_dpu_state || !(native_ufs_dpu_state>>31) || !primary)return;\n'
-            '        IODeviceMemory *memory=IODeviceMemory::withRange(0xae01000,0x8f000);\n'
-            '        mdpMap=memory?memory->map(kIOMapAnywhere|kIOMapInhibitCache):nullptr;\n'
-            '        if(memory)memory->release();\n'
-            '        directPages=static_cast<uint64_t *>(IOMallocData(8192*sizeof(uint64_t)));\n'
-            '        IOWorkLoop *loop=getWorkLoop();\n'
-            '        latchTimer=loop?IOTimerEventSource::timerEventSource(this,&NativeLegacyDisplay::latchFired):nullptr;\n'
-            '        fenceTimer=loop?IOTimerEventSource::timerEventSource(this,&NativeLegacyDisplay::fenceFired):nullptr;\n'
-            '        if(!mdpMap || !directPages || !latchTimer || !fenceTimer || loop->addEventSource(fenceTimer)!=kIOReturnSuccess || loop->addEventSource(latchTimer)!=kIOReturnSuccess) {\n'
-            '            OSSafeReleaseNULL(mdpMap);OSSafeReleaseNULL(latchTimer);OSSafeReleaseNULL(fenceTimer);\n'
-            '            if(directPages){IOFreeData(directPages,8192*sizeof(uint64_t));directPages=nullptr;}\n'
-            '            return;\n'
-            '        }\n'
-            '        mdp=reinterpret_cast<volatile uint32_t *>(mdpMap->getVirtualAddress());',
+            [f39d82b_start_direct, old_start_direct],
             '    void startDirect() {\n'
             '        unsigned mode=0;PE_parse_boot_argn("dpu-scanout",&mode,sizeof(mode));\n'
             '        if(mode<2 || !&native_ufs_dpu_map || !&native_ufs_dpu_state || !(native_ufs_dpu_state>>31) || !primary)return;\n'
@@ -298,7 +325,11 @@ def adapt_fuxi_legacy_display(source):
             '        IOWorkLoop *loop=getWorkLoop();\n'
             '        latchTimer=loop?IOTimerEventSource::timerEventSource(this,&NativeLegacyDisplay::latchFired):nullptr;\n'
             '        fenceTimer=loop?IOTimerEventSource::timerEventSource(this,&NativeLegacyDisplay::fenceFired):nullptr;\n'
-            '        if(!mdpMap || !directPages || !latchTimer || !fenceTimer || loop->addEventSource(fenceTimer)!=kIOReturnSuccess || loop->addEventSource(latchTimer)!=kIOReturnSuccess) {\n'
+            '        const bool addedFence=fenceTimer && loop && loop->addEventSource(fenceTimer)==kIOReturnSuccess;\n'
+            '        const bool addedLatch=addedFence && latchTimer && loop->addEventSource(latchTimer)==kIOReturnSuccess;\n'
+            '        if(!mdpMap || !directPages || !addedLatch) {\n'
+            '            if(addedLatch)loop->removeEventSource(latchTimer);\n'
+            '            if(addedFence)loop->removeEventSource(fenceTimer);\n'
             '            OSSafeReleaseNULL(mdpMap);OSSafeReleaseNULL(latchTimer);OSSafeReleaseNULL(fenceTimer);\n'
             '            if(directPages){IOFreeData(directPages,8192*sizeof(uint64_t));directPages=nullptr;}\n'
             '            native_dpu_direct_info[0]=0xdead0002u;\n'
@@ -604,17 +635,13 @@ def adapt_fuxi_legacy_display(source):
             '                bootMapping->getLength(),blank.v_rowBytes,bw,bh,0xff000000U)) {',
         ),
         (
-            '        if(!memory || !memory->metaCast("IOMemoryDescriptor") || !native_legacy_surface_bounds(width,height,sourceStride,allocation,memory->getLength()) ||\n'
-            '           native_legacy_surface_width(surface)<width || native_legacy_surface_height(surface)<height ||\n'
-            '           !nativeScanoutFormat(native_legacy_surface_format(surface),native_legacy_surface_planes(surface)) ||\n'
-            '           PE_current_console(&video) || video.v_baseAddr!=bootMapping->getPhysicalAddress() ||\n'
-            '           video.v_width!=width || video.v_height!=height || video.v_depth!=32 || video.v_rotate ||\n'
-            '           !native_legacy_surface_bounds(width,height,video.v_rowBytes,bootMapping->getLength(),bootMapping->getLength())) {\n'
-            '            native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;\n'
-            '        }',
-            '        if(!memory || !memory->metaCast("IOMemoryDescriptor") || !native_legacy_surface_bounds(width,height,sourceStride,allocation,memory->getLength()) ||\n'
-            '           native_legacy_surface_width(surface)<width || native_legacy_surface_height(surface)<height ||\n'
-            '           !nativeScanoutFormat(native_legacy_surface_format(surface),native_legacy_surface_planes(surface)) ||\n'
+            [
+                '           PE_current_console(&video) || video.v_baseAddr!=bootMapping->getPhysicalAddress() ||\n'
+                '           video.v_width!=width || video.v_height!=height || video.v_depth!=32 || video.v_rotate ||\n'
+                '           !native_legacy_surface_bounds(width,height,video.v_rowBytes,bootMapping->getLength(),bootMapping->getLength())) {\n'
+                '            native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;\n'
+                '        }',
+            ],
             '           PE_current_console(&video) || video.v_baseAddr!=bootMapping->getPhysicalAddress() ||\n'
             '           !video.v_width || !video.v_height || video.v_depth!=32 || video.v_rotate ||\n'
             '           !native_legacy_surface_bounds((uint32_t)video.v_width,(uint32_t)video.v_height,video.v_rowBytes,bootMapping->getLength(),bootMapping->getLength())) {\n'
@@ -622,6 +649,8 @@ def adapt_fuxi_legacy_display(source):
             '        }',
         ),
         (
+            '        if(nativeFull && !gpuBypass && native_legacy_gpu_offer(this,memory,sourceStride,width,height,half?halfOfferFormat():NGP_BGRX8888)) {',
+            '        if(nativeFull && !gpuBypass && video.v_width==width && video.v_height==height && native_legacy_gpu_offer(this,memory,sourceStride,width,height,half?halfOfferFormat():NGP_BGRX8888)) {',
             '        if(!gpuBypass && native_legacy_gpu_offer(this,memory,sourceStride,width,height,half?halfOfferFormat():NGP_BGRX8888)) {',
             '        if(!gpuBypass && video.v_width==width && video.v_height==height && native_legacy_gpu_offer(this,memory,sourceStride,width,height,half?halfOfferFormat():NGP_BGRX8888)) {',
         ),
@@ -732,9 +761,54 @@ def adapt_fuxi_legacy_display(source):
             '                valid=native_legacy_gop_mapping_observed(this,bootMapping,(uint32_t)video.v_width,(uint32_t)video.v_height);',
         ),
     ]
-    for old, new in replacements:
-        require(source.count(old) == 1, f'Cannot locate NativeLegacyDisplay DPU anchor: {old[:80]!r}')
-        source = source.replace(old, new, 1)
+    for item in replacements:
+        if len(item) == 4:
+            old_a, new_a, old_b, new_b = item
+            if source.count(old_a) == 1:
+                source = source.replace(old_a, new_a, 1)
+            else:
+                require(source.count(old_b) == 1, f'Cannot locate NativeLegacyDisplay DPU anchor: {old_a[:80]!r}')
+                source = source.replace(old_b, new_b, 1)
+            continue
+        old, new = item
+        if isinstance(old, list):
+            matched = None
+            for cand in old:
+                if source.count(cand) == 1:
+                    matched = cand
+                    break
+            require(matched is not None, f'Cannot locate NativeLegacyDisplay DPU anchor: {old[0][:80]!r}')
+            source = source.replace(matched, new, 1)
+        else:
+            require(source.count(old) == 1, f'Cannot locate NativeLegacyDisplay DPU anchor: {old[:80]!r}')
+            source = source.replace(old, new, 1)
+    # GopFramebuffer f39d82b+ (932e30f): map logical canvas dstRect onto physical bootMapping dims in !nativeFull blit.
+    blit_old = (
+        '            const int blitted=native_legacy_blit_scaled(\n'
+        '                reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),\n'
+        '                bootMapping->getLength(),video.v_rowBytes,width,height,\n'
+        '                reinterpret_cast<const void *>(source->getVirtualAddress()),source->getLength(),sourceStride,\n'
+        '                srcRect,dstRect,half?1:0,half?halfTable():nullptr,0xff000000U);'
+    )
+    if blit_old in source:
+        require(source.count(blit_old) == 1, 'Multiple native_legacy_blit_scaled anchors')
+        blit_new = (
+            '            uint32_t physDst[4]={dstRect[0],dstRect[1],dstRect[2],dstRect[3]};\n'
+            '            if(video.v_width!=width || video.v_height!=height) {\n'
+            '                physDst[0]=(uint32_t)((uint64_t)dstRect[0]*video.v_width/width);\n'
+            '                physDst[1]=(uint32_t)((uint64_t)dstRect[1]*video.v_height/height);\n'
+            '                physDst[2]=(uint32_t)((uint64_t)dstRect[2]*video.v_width/width);\n'
+            '                physDst[3]=(uint32_t)((uint64_t)dstRect[3]*video.v_height/height);\n'
+            '                if(!physDst[2] && dstRect[2])physDst[2]=1;\n'
+            '                if(!physDst[3] && dstRect[3])physDst[3]=1;\n'
+            '            }\n'
+            '            const int blitted=native_legacy_blit_scaled(\n'
+            '                reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),\n'
+            '                bootMapping->getLength(),video.v_rowBytes,(uint32_t)video.v_width,(uint32_t)video.v_height,\n'
+            '                reinterpret_cast<const void *>(source->getVirtualAddress()),source->getLength(),sourceStride,\n'
+            '                srcRect,physDst,half?1:0,half?halfTable():nullptr,0xff000000U);'
+        )
+        source = source.replace(blit_old, blit_new, 1)
     return source
 
 
@@ -946,10 +1020,14 @@ extern "C" int boot_progress_prepare_scanout(void) {{return 1;}}
 extern "C" void boot_progress_cancel_scanout(void) {{}}
 extern "C" void boot_progress_stage(const char *) {{}}
 extern "C" int boot_progress_pulse_anchor(uintptr_t,uint64_t,unsigned,unsigned,unsigned) {{return 0;}}
-// Optional Adreno weak-import hooks not enabled on fuxi: supply strong definitions so the
+// Optional Adreno/standby weak-import hooks not enabled on fuxi: supply fallback definitions so the
 // arm64e.kernel link resolves PAC auth pointers cleanly (equivalent to absent weak hooks).
+// Note: sheng_gpu_note_display_wait is already strongly defined in package/GpuPowerProbe.cpp.
 extern "C" int boot_log_export_put(uint32_t,uint32_t,uint32_t,const void *,uint32_t) {{return -1;}}
 extern "C" kern_return_t iokit_physical_descriptor_close_notify(IOMemoryDescriptor *,void (*)(void *),void *) {{return KERN_NOT_SUPPORTED;}}
+extern "C" __attribute__((weak)) void sheng_display_standby_notify(bool) {{}}
+extern "C" __attribute__((weak)) void sheng_display_standby_wait_awake(void) {{}}
+extern "C" __attribute__((weak)) bool native_adreno_ring_done_lockfree(uint32_t *,uint32_t *) {{return false;}}
 {adreno_stubs}''')
 compile_cpp(support, OUT / 'LegacyDisplaySupport27.o')
 compile_cpp(keystore_source, OUT / 'KeyStoreProbe.o')
