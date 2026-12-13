@@ -777,7 +777,7 @@ static void fuxi_ipa_data_poll(void (*receiver)(uint32_t, const uint8_t *, uint3
 static void fuxi_ipa_data_report(unsigned second)
 {
     /* 12-13 (Claude): channel and event ring states every 10 s, so a stalled downlink shows whether GSI ch 1 stopped. */
-    if (fuxi_ipa_dp.ready) {
+    if (fuxi_ipa_dp.ready && !(second % 10u)) {
         const vm_offset_t g = fuxi_ipa_dp.gsi_reg;
         printf("FUXI_MODEM: ipa-gsi %u s: ch1 %#x ch11 %#x ev1 %#x ev0 %#x err %#x rx_prod %u rx_ev_cons %u\n", second,
                fuxi_dp_rd(g, FUXI_GSI_CH_CNTXT_0(1)), fuxi_dp_rd(g, FUXI_GSI_CH_CNTXT_0(11)),
@@ -786,7 +786,7 @@ static void fuxi_ipa_data_report(unsigned second)
     }
     /* 12-13 (Gemini): what the IPA's own microcontroller and interrupt status say when the uplink stops
        (ipa_uc.c struct ipa_uc_mem_area at UC_SHARED 0x1000; IPA_IRQ_STTS 0xc008, IPA_IRQ_UC 0xc01c). */
-    if (fuxi_ipa_dp.ready) {
+    if (fuxi_ipa_dp.ready && !(second % 10u)) {   /* every 10 s too: once a second flooded the serial log */
         static vm_offset_t sram;
         if (!sram) sram = ml_io_map(0x03f50000ull, 0x5000u);
         if (sram)
