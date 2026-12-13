@@ -149,6 +149,11 @@ text_fixups = [
   # transport changed (b.eq at 0x100c8c63c skips equal +0x38/+0x3c), so a lost kiRatTypeData event is never re-sent (cc1: only VoLTE).
   # The b.eq becomes a nop: the override re-sends every appType, data included, once the baseband is online.
   "CommCenter,c8c63c,20040054,1f2003d5",
+  # Claude 12-13: the two Internet PDP postponement guards (hakios Q2 20-byte signature, same gate as upstream coachz_cellular_compat.py
+  # on 21H461): if the activation model is not activated and requiresPostponement() (vtable +0x1d8) is true they set *reason=-2 and
+  # block the Internet context. Without an Apple postponement ticket that is always the case, so the cbz becomes b +0x10 (never block).
+  "CommCenter,93504,80000034,04000014",
+  "CommCenter,96390,80000034,04000014",
 ]
 kernel_args = [
   "debug=0x14e",
