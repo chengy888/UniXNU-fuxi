@@ -1722,7 +1722,13 @@ void autoJoin(void *, wait_result_t) {
       WifiCmd cmd{};
       cmd.kind = kCmdScan;
       cmd.scan_op = kScanReq;
-      (void)submit_cmd(cmd);
+      const int rc = submit_cmd(cmd);
+      // claude 12-13: every boot the 4 s scan ends at 16 s with 0 networks and no scan is logged again until ~28 s, so Wi-Fi
+      // joins only at ~41 s. Log what each round's scan request returned and the radio/scan state it saw.
+      state_lock();
+      const unsigned radioNow = gSm.radio, scanNow = gSm.scan, timeouts = gSm.scan_timeouts;
+      state_unlock();
+      if (round < 20) log(6, "wifi-net: auto join scan rc %d (radio %u scan %u timeouts %u)", rc, radioNow, scanNow, timeouts);
     }
   }
   memset(psk, 0, sizeof psk);
