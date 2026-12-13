@@ -508,7 +508,7 @@ diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
 index b2aae03..38c42f2 100644
 --- a/osfmk/kern/sched_prim.c
 +++ b/osfmk/kern/sched_prim.c
-@@ -166,6 +166,331 @@ TUNABLE_DEV_WRITEABLE(int, safe_fixed_multiplier, "safe_fixed_multiplier", SAFE_
+@@ -166,6 +166,347 @@ TUNABLE_DEV_WRITEABLE(int, safe_fixed_multiplier, "safe_fixed_multiplier", SAFE_
  
  #define         MAX_POLL_QUANTA                 2
  TUNABLE(int, max_poll_quanta, "poll", MAX_POLL_QUANTA);
@@ -516,6 +516,9 @@ index b2aae03..38c42f2 100644
 +TUNABLE(int, sheng_edge_gpu_render_boost, "edge-gpu-render-boost", 1);
 +TUNABLE(int, sheng_edge_ep_bg_keep, "edge-ep-bg-keep", 1);
 +TUNABLE(int, sheng_edge_gold_spill_e, "edge-gold-spill-e", 1);
++TUNABLE(int, fuxi_sb_prime, "sb-prime", 0);
++extern void *get_bsdtask_info(task_t task);
++extern const char *proc_best_name(void *p);
 +
 +/* Per-CPU atomic running role published by each CPU itself in processor_state_update_{from_thread,idle}():
 + * 0 = other/idle, 1 = BASEPRI_FOREGROUND, 2 = THREAD_GROUP_FLAGS_CRITICAL, 3 = active GPU render thread.
@@ -705,6 +708,19 @@ index b2aae03..38c42f2 100644
 +		return 2u;
 +	}
 +#endif
++	if (fuxi_sb_prime != 0 && thread->sched_pri >= BASEPRI_FOREGROUND) {
++		task_t t = get_threadtask(thread);
++		void *bsd = (t != TASK_NULL) ? get_bsdtask_info(t) : NULL;
++		if (bsd != NULL) {
++			const char *nm = proc_best_name(bsd);
++			if (nm != NULL && nm[0] == 'S' && nm[1] == 'p' && nm[2] == 'r' &&
++			    nm[3] == 'i' && nm[4] == 'n' && nm[5] == 'g' && nm[6] == 'B' &&
++			    nm[7] == 'o' && nm[8] == 'a' && nm[9] == 'r' && nm[10] == 'd' &&
++			    nm[11] == '\0') {
++				return 2u;
++			}
++		}
++	}
 +	if (thread->sched_pri >= BASEPRI_FOREGROUND) {
 +		return 1u;
 +	}

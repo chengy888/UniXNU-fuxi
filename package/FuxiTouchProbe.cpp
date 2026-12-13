@@ -48,6 +48,8 @@ extern volatile uint32_t native_touch_edge_install[3];
 extern volatile uint32_t native_touch_edge_stats[4];
 extern IOReturn armcpu_spi_attach(uint32_t intid, bool edge, void (*handler)(void *), void *context,
                                   uint32_t *readback, uint64_t *router);
+extern void fuxi_cpufreq_wake(void);  // CpuFreqProbe.cpp: wake CPU governor immediately on touch-down
+extern void fuxi_gpu_dcvs_wake(void); // GpuPowerProbe.cpp: wake GPU DCVS immediately on touch-down
 }
 
 namespace {
@@ -187,6 +189,10 @@ void publish(const Session &s, unsigned count, const fts_point *p) {
     }
     __asm__ volatile("dmb ish" ::: "memory");
     native_touch_seq = native_touch_seq + 1;
+    if (count > 0) {
+        fuxi_cpufreq_wake();
+        fuxi_gpu_dcvs_wake();
+    }
     if (void (*sink)(void *) = __atomic_load_n(&gTouchSink, __ATOMIC_ACQUIRE)) sink(gTouchSinkContext);
 }
 
