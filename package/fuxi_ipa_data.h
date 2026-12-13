@@ -70,6 +70,8 @@ extern int PE_parse_boot_argn(const char *, void *, int);
 #define FUXI_IPA_ENDP_HDR_MMASK(ep)     (0x1018u + 0x80u * (ep))
 #define FUXI_IPA_ENDP_MODE(ep)          (0x1020u + 0x80u * (ep))
 #define FUXI_IPA_ENDP_AGGR(ep)          (0x1024u + 0x80u * (ep))
+#define FUXI_IPA_ENDP_HOLB_EN(ep)       (0x102cu + 0x80u * (ep)) /* ipa_reg-v5.5.c ENDP_INIT_HOL_BLOCK_EN */
+#define FUXI_IPA_ENDP_HOLB_TIMER(ep)    (0x1030u + 0x80u * (ep)) /* ENDP_INIT_HOL_BLOCK_TIMER: TIMER_LIMIT[4:0], GRAN_SEL[9:8] */
 #define FUXI_IPA_ENDP_DEAGGR(ep)        (0x1034u + 0x80u * (ep))
 #define FUXI_IPA_ENDP_RSRC_GRP(ep)      (0x1038u + 0x80u * (ep))
 #define FUXI_IPA_ENDP_SEQ(ep)           (0x103cu + 0x80u * (ep))
@@ -437,6 +439,25 @@ static int fuxi_ipa_table_setup(void)
     const uint32_t new_route = FUXI_IPA_V55_LAN_RX_EP | (FUXI_IPA_V55_LAN_RX_EP << 8);
     fuxi_dp_wr(r, FUXI_IPA_REG_ROUTE, new_route);
     __asm__ volatile("dsb sy" ::: "memory");
+    /* 12-13 (Claude + Gemini): the default and fragment routes name AP_LAN_RX (ep 16), but this driver never starts its
+       channel 13 (Linux ipa_data-v5.5.c starts it with 8 KiB aggregated status buffers). A packet routed there could
+       not leave the IPA and backed the modem up: runs with fuxi-ipa-data=1 lost the modem (SMEM 421 "SFR Init: wdog")
+       85-360 s in, runs without it never did. Drop at once on ep 16 instead, in the order Linux uses
+       (ipa_endpoint_modem_hol_block_clear_all: disable, timer 0, enable). fuxi-ipa-holb=0 keeps the old behaviour. */
+    {
+        extern int PE_parse_boot_argn(const char *, void *, int);
+        uint32_t holb = 1;
+        PE_parse_boot_argn("fuxi-ipa-holb", &holb, sizeof holb);
+        if (holb) {
+            fuxi_dp_wr(r, FUXI_IPA_ENDP_HOLB_EN(FUXI_IPA_V55_LAN_RX_EP), 0u);
+            fuxi_dp_wr(r, FUXI_IPA_ENDP_HOLB_TIMER(FUXI_IPA_V55_LAN_RX_EP), 0u);
+            fuxi_dp_wr(r, FUXI_IPA_ENDP_HOLB_EN(FUXI_IPA_V55_LAN_RX_EP), 1u);
+            __asm__ volatile("dsb sy" ::: "memory");
+        }
+        printf("FUXI_MODEM: ipa-data ep %u holb %s (en %#x timer %#x)\n", FUXI_IPA_V55_LAN_RX_EP, holb ? "drop" : "off",
+               fuxi_dp_rd(r, FUXI_IPA_ENDP_HOLB_EN(FUXI_IPA_V55_LAN_RX_EP)),
+               fuxi_dp_rd(r, FUXI_IPA_ENDP_HOLB_TIMER(FUXI_IPA_V55_LAN_RX_EP)));
+    }
 
     struct fuxi_ipa_immd_cmd fl;
     memset(&fl, 0, sizeof fl);
