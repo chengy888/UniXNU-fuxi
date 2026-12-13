@@ -32,6 +32,7 @@ struct bb_pdp_if {
   uint32_t queued, families, blocked;
   uint64_t tx, rx, dropped, busy, requested;
 };
+static uint32_t bb_pdp_mtu_cap(void);
 static bb_pdp_if bb_pdp_ifaces[CBP_INTERFACES];
 static IOLock *bb_pdp_lock;
 static uint32_t bb_pdp_initialized;
@@ -73,14 +74,14 @@ static errno_t bb_pdp_ioctl(ifnet_t ifp, unsigned long cmd, void *data)
     case SIOCGIFDEVMTU: {  // breezeczz/unixnu-xigua 424863b: the flowswitch asks for the device MTU range
       auto *ifr = static_cast<ifreq *>(data);
       ifr->ifr_devmtu.ifdm_current = ifnet_mtu(ifp);
-      ifr->ifr_devmtu.ifdm_min = 1280;
-      ifr->ifr_devmtu.ifdm_max = 1492;
+      ifr->ifr_devmtu.ifdm_min = bb_pdp_mtu_cap() < 1280u ? bb_pdp_mtu_cap() : 1280;
+      ifr->ifr_devmtu.ifdm_max = bb_pdp_mtu_cap();
       return 0;
     }
     case SIOCSIFMTU: {
       const int mtu = static_cast<ifreq *>(data)->ifr_mtu;
       if (mtu < 1280 || mtu > 1492) return EINVAL;
-      return ifnet_set_mtu(ifp, static_cast<uint32_t>(mtu));
+      return ifnet_set_mtu(ifp, static_cast<uint32_t>(mtu) < bb_pdp_mtu_cap() ? static_cast<uint32_t>(mtu) : bb_pdp_mtu_cap());
     }
     case SIOCSIFFLAGS: case SIOCSIFADDR: case SIOCSIFDSTADDR: return 0;
     default:
@@ -118,6 +119,16 @@ static uint32_t bb_rx_calls, bb_rx_badmux, bb_rx_lastmux, bb_rx_notup, bb_rx_all
 // 12-13 Claude: uplink size buckets (<128, <512, <1024, >=1024) and every packet of 512 bytes or more, up to 48 of them, so the
 // seconds before a modem fatal show whether large packets (real TCP traffic since 68f0adf) come first.
 static uint32_t bb_tx_bucket[4], bb_tx_big_logged;
+// 12-13 Claude: bb2 sent three 1420-byte TCP packets and the modem died within a second; every earlier crash also came
+// as real traffic started. pmtu=N (576..1492) caps the cellular interface MTU so TCP stays below N, to test whether
+// large uplink packets trigger it. Default 1492, unchanged.
+static uint32_t bb_pdp_mtu_cap(void)
+{
+  static uint32_t cap;
+  if (!cap) { uint32_t v = 0; cap = (PE_parse_boot_argn("pmtu", &v, sizeof v) && v >= 576u && v <= 1492u) ? v : 1492u;
+             if (cap != 1492u) printf("COACHZ pdp: mtu capped at %u (pmtu)\n", cap); }
+  return cap;
+}
 static void bb_pdp_receive(uint32_t mux, const uint8_t *ip, uint32_t n, uint32_t version)
 {
   bb_rx_calls++; bb_rx_lastmux = mux;
@@ -177,7 +188,7 @@ static void bb_pdp_init()
     errno_t error = ifnet_allocate_extended(&init, &p->ifp);
     if (!error) {
       ifnet_set_hdrlen(p->ifp, 0); ifnet_set_addrlen(p->ifp, 0);
-      ifnet_set_mtu(p->ifp, 1492);  // IPA MTU minus MAPv4 headers, as rmnet_vnd_headroom
+      ifnet_set_mtu(p->ifp, bb_pdp_mtu_cap());  // IPA MTU minus MAPv4 headers, as rmnet_vnd_headroom
       ifnet_set_flags(p->ifp, IFF_POINTOPOINT | IFF_MULTICAST, 0xffff);
       ifnet_set_eflags(p->ifp, IFEF_NOAUTOIPV6LL, IFEF_NOAUTOIPV6LL);
       error = ifnet_attach(p->ifp, nullptr);
