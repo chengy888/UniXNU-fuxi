@@ -137,6 +137,25 @@ static inline struct cbd_fix cbd_endpoint_fix(uint32_t service, const uint8_t *s
     return f;
 }
 
+/* 12-13 Gemini/Claude: CommCenter sends its own WDA Set Data Format about 1 s after ours and asks for QMAPv5 (9) both ways
+ * with 32-datagram downlink aggregation. fuxi_ipa_data.h sends 4-byte QMAPv1 headers without a checksum header and posts
+ * 2048-byte non-aggregated RX buffers, so clamp its protocol and aggregation TLVs to ours (the same values cbd_* sends).
+ * Edits the copy in place (all four TLVs are 4 bytes); returns a bit mask of the TLVs changed, old values in before[]. */
+static inline uint32_t cbd_wda_clamp(uint8_t *sdu, uint32_t n, uint32_t before[4])
+{
+    static const uint8_t type[4] = { 0x12, 0x13, 0x15, 0x16 };
+    const uint32_t want[4] = { CBD_DAP_QMAP, CBD_DAP_QMAP, CBD_DL_MAX_DATAGRAMS, CBD_DL_MAX_SIZE };
+    uint32_t changed = 0;
+    if (n < 7u || sdu[0] != 0 || cbd_rd16(sdu + 3) != CBD_WDA_SET_DATA_FORMAT || !cbd_sdu_ok(sdu, n)) return 0;
+    for (uint32_t i = 0; i < 4u; i++) {
+        uint32_t len = 0;
+        uint8_t *v = (uint8_t *)cbd_find(sdu, n, type[i], &len);
+        before[i] = (v && len == 4u) ? cbd_rd32(v) : 0xffffffffu;
+        if (v && len == 4u && cbd_rd32(v) != want[i]) { cbd_wr32(v, want[i]); changed |= 1u << i; }
+    }
+    return changed;
+}
+
 static inline uint32_t cbd_request(uint8_t *sdu, uint32_t txn, uint32_t message, uint32_t tlv_len)
 {
     sdu[0] = 0;
