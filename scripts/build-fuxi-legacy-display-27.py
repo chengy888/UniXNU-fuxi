@@ -1025,9 +1025,9 @@ extern "C" int boot_progress_pulse_anchor(uintptr_t,uint64_t,unsigned,unsigned,u
 // Note: sheng_gpu_note_display_wait is already strongly defined in package/GpuPowerProbe.cpp.
 extern "C" int boot_log_export_put(uint32_t,uint32_t,uint32_t,const void *,uint32_t) {{return -1;}}
 extern "C" kern_return_t iokit_physical_descriptor_close_notify(IOMemoryDescriptor *,void (*)(void *),void *) {{return KERN_NOT_SUPPORTED;}}
-extern "C" __attribute__((weak)) void sheng_display_standby_notify(bool) {{}}
-extern "C" __attribute__((weak)) void sheng_display_standby_wait_awake(void) {{}}
-extern "C" __attribute__((weak)) bool native_adreno_ring_done_lockfree(uint32_t *,uint32_t *) {{return false;}}
+extern "C" void sheng_display_standby_notify(bool) {{}}
+extern "C" void sheng_display_standby_wait_awake(void) {{}}
+extern "C" bool native_adreno_ring_done_lockfree(uint32_t *,uint32_t *) {{return false;}}
 {adreno_stubs}''')
 compile_cpp(support, OUT / 'LegacyDisplaySupport27.o')
 compile_cpp(keystore_source, OUT / 'KeyStoreProbe.o')
