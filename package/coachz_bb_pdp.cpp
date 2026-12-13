@@ -115,6 +115,9 @@ static void bb_pdp_start(ifnet_t ifp)
 }
 // Claude 12-13: cc5 had 366 IPA RX frames handed here but pdp rx 0 and drop 0; count every early return.
 static uint32_t bb_rx_calls, bb_rx_badmux, bb_rx_lastmux, bb_rx_notup, bb_rx_alloc, bb_rx_inerr, bb_rx_lasterr, bb_rx_logged;
+// 12-13 Claude: uplink size buckets (<128, <512, <1024, >=1024) and every packet of 512 bytes or more, up to 48 of them, so the
+// seconds before a modem fatal show whether large packets (real TCP traffic since 68f0adf) come first.
+static uint32_t bb_tx_bucket[4], bb_tx_big_logged;
 static void bb_pdp_receive(uint32_t mux, const uint8_t *ip, uint32_t n, uint32_t version)
 {
   bb_rx_calls++; bb_rx_lastmux = mux;
@@ -237,7 +240,18 @@ static void bb_pdp_poll()
         IOLockUnlock(bb_pdp_lock);
         break;
       }
-      if (!error) { bpf_tap_out(p->ifp, DLT_RAW, m, nullptr, 0); p->tx++; ifnet_stat_increment_out(p->ifp, 1, n, 0); }
+      if (!error) {
+        bb_tx_bucket[n < 128u ? 0 : n < 512u ? 1 : n < 1024u ? 2 : 3]++;
+        if (n >= 512u && bb_tx_big_logged < 48u) {
+          bb_tx_big_logged++;
+          const uint32_t v = ip[0] >> 4, proto = v == 4 ? ip[9] : ip[6];
+          const uint32_t ihl = v == 4 ? (ip[0] & 0xfu) * 4u : 40u;
+          const uint32_t dport = (n >= ihl + 4u) ? ((uint32_t)ip[ihl + 2u] << 8 | ip[ihl + 3u]) : 0u;
+          printf("COACHZ pdp tx big: #%u unit %u len %u v%u proto %u dport %u at %llu ms\n", bb_tx_big_logged, i, n, v, proto, dport,
+                 (unsigned long long)(mach_absolute_time() / 24000ull));
+        }
+        bpf_tap_out(p->ifp, DLT_RAW, m, nullptr, 0); p->tx++; ifnet_stat_increment_out(p->ifp, 1, n, 0);
+      }
       else { p->dropped++; ifnet_stat_increment_out(p->ifp, 0, 0, 1); }
       mbuf_freem(m);
     }
@@ -257,6 +271,8 @@ static void bb_pdp_report(unsigned second)
     const auto &p = bb_pdp_ifaces[i];
     printf("COACHZ pdp: %u s unit %u families %u blocked %u queued %u tx %llu rx %llu drop %llu busy %llu\n",
       second, i, p.families, p.blocked, p.queued, p.tx, p.rx, p.dropped, p.busy);
+    if (i == 0) printf("COACHZ pdp txsize: %u s <128 %u <512 %u <1024 %u >=1024 %u\n", second,
+      bb_tx_bucket[0], bb_tx_bucket[1], bb_tx_bucket[2], bb_tx_bucket[3]);
     if (i == 0) printf("COACHZ pdp rxpath: %u s calls %u badmux %u lastmux %u notup %u alloc %u inerr %u lasterr %u\n",
       second, bb_rx_calls, bb_rx_badmux, bb_rx_lastmux, bb_rx_notup, bb_rx_alloc, bb_rx_inerr, bb_rx_lasterr);
     if (p.ifp && (p.requested || p.rx)) printf("COACHZ pdp stack: %u s unit %u requested %llu flags 0x%x mtu %u\n",
