@@ -116,7 +116,9 @@ static inline size_t ci_init_driver_req(uint8_t *out, size_t room, uint16_t txn,
 }
 /* SM8550 IPA v5.5 init_modem_driver_req (torvalds/linux drivers/net/ipa/data/ipa_data-v5.5.c). */
 #define CI_V55_MODEM_ROUTE_COUNT 11u
+#ifndef CI_V55_EP_AP_MODEM_RX   /* fuxi_ipa_data.h makes it follow the endpoint it programs */
 #define CI_V55_EP_AP_MODEM_RX    23u
+#endif
 static inline size_t ci_init_driver_req_v55(uint8_t *out, size_t room, uint16_t txn, uint32_t mem_offset, int uc_loaded)
 {
     struct ci_buf b = { out, room, 0, 0 };

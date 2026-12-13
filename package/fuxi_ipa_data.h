@@ -27,7 +27,22 @@ extern int PE_parse_boot_argn(const char *, void *, int);
 #define FUXI_IPA_V55_TX_CH      11u  /* IPA_CLIENT_APPS_WAN_PROD channel_id */
 #define FUXI_IPA_V55_TX_EP      2u   /* IPA_CLIENT_APPS_WAN_PROD endpoint_id */
 #define FUXI_IPA_V55_RX_CH      1u   /* IPA_CLIENT_APPS_WAN_CONS channel_id */
-#define FUXI_IPA_V55_RX_EP      24u  /* IPA_CLIENT_APPS_WAN_CONS endpoint_id (ep 23 is COAL_CONS ch 4) */
+/* 12-13 (Claude): the registers were programmed on ep 24 while INIT_MODEM_DRIVER told the modem ep 23. Mainline
+   ipa_data-v5.5.c says 23 (ch 1); Qualcomm's ipa_utils.c IPA_5_5 says WAN_CONS = 24 (ch 1), 23 = COAL_CONS. Both
+   places now take the one value, default 24; fuxi-ipa-rxep=23 selects mainline's. */
+static inline uint32_t fuxi_ipa_rx_ep(void)
+{
+    static uint32_t ep;
+    if (!ep) {
+        uint32_t v = 24u;
+        PE_parse_boot_argn("fuxi-ipa-rxep", &v, sizeof v);
+        ep = (v == 23u) ? 23u : 24u;
+        printf("FUXI_MODEM: ipa-data modem rx ep %u (registers and INIT_MODEM_DRIVER)\n", ep);
+    }
+    return ep;
+}
+#define FUXI_IPA_V55_RX_EP      (fuxi_ipa_rx_ep())
+#define CI_V55_EP_AP_MODEM_RX   (fuxi_ipa_rx_ep())
 #define FUXI_IPA_V55_CMD_CH     12u  /* IPA_ENDPOINT_AP_COMMAND_TX channel_id */
 #define FUXI_IPA_V55_CMD_EP     14u  /* IPA_ENDPOINT_AP_COMMAND_TX endpoint_id */
 #define FUXI_IPA_V55_LAN_RX_EP  16u  /* IPA_ENDPOINT_AP_LAN_RX endpoint_id (DMA/default route dest) */
