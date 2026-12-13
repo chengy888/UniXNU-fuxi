@@ -494,7 +494,7 @@ static int fuxi_ipa_table_setup(void)
    Every bb1..bb5 run lost the modem with the uplink ring full. fuxi-ipa-hwcfg=0 keeps the boot values. */
 static void fuxi_ipa_hw_config(vm_offset_t r)
 {
-    uint32_t on = 1u;
+    uint32_t on = 0u; /* 12-13: stepIpaHw (FuxiModemProbe.cpp, sheng-ipa-hw=1) already does all of this; bb6 showed it */
     PE_parse_boot_argn("fuxi-ipa-hwcfg", &on, sizeof on);
 #define FUXI_LIM(xmin, xmax, ymin, ymax) \
     ((uint32_t)(xmin) | ((uint32_t)(xmax) << 8) | ((uint32_t)(ymin) << 16) | ((uint32_t)(ymax) << 24))
