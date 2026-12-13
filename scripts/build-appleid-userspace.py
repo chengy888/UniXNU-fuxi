@@ -213,6 +213,22 @@ def main():
         cdhashes['sapd'] = cdhash_of(sapd_dst)
         directories['wifi-bin'] = 'bin'
         files['bin/sapd'] = hashlib.sha256(sapd_dst.read_bytes()).hexdigest()
+        # 12-13 (Claude): FUXI_SAPD_PLIST=1 also runs sapd as its own launchd job, the same six keys as the round202 image.
+        if os.environ.get('FUXI_SAPD_PLIST'):
+            daemons_dir = out / 'daemons'
+            daemons_dir.mkdir(parents=True, exist_ok=True)
+            sapd_job = daemons_dir / 'org.unixnu.fuxi.sapd.plist'
+            sapd_job.write_bytes(plistlib.dumps({
+                'Label': 'org.unixnu.fuxi.sapd',
+                'ProgramArguments': ['/usr/libexec/sapd'],
+                'RunAtLoad': True,
+                'KeepAlive': True,
+                'UserName': 'root',
+                'ProcessType': 'Adaptive',
+                'ThrottleInterval': 5,
+            }))
+            directories['daemons'] = 'daemons'
+            files['daemons/org.unixnu.fuxi.sapd.plist'] = hashlib.sha256(sapd_job.read_bytes()).hexdigest()
     if args.sapd_home_dir is not None:
         sh_src = args.sapd_home_dir.expanduser().resolve()
         if not sh_src.is_dir():
