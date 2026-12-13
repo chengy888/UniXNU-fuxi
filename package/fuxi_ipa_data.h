@@ -489,6 +489,41 @@ static int fuxi_ipa_table_setup(void)
     return rc;
 }
 
+/* 12-13 (Claude + Gemini): the two steps of mainline ipa_config() this driver skipped, values from torvalds/linux
+   ipa_main.c ipa_hardware_config_comp/_qsb and ipa_data-v5.5.c resource limits; offsets from reg/ipa_reg-v5.5.c.
+   Every bb1..bb5 run lost the modem with the uplink ring full. fuxi-ipa-hwcfg=0 keeps the boot values. */
+static void fuxi_ipa_hw_config(vm_offset_t r)
+{
+    uint32_t on = 1u;
+    PE_parse_boot_argn("fuxi-ipa-hwcfg", &on, sizeof on);
+#define FUXI_LIM(xmin, xmax, ymin, ymax) \
+    ((uint32_t)(xmin) | ((uint32_t)(xmax) << 8) | ((uint32_t)(ymin) << 16) | ((uint32_t)(ymax) << 24))
+    /* {offset, value}: source resource types 0..4 (groups 01/23/45), destination types 0..2 (01/23/45/67) */
+    static const uint32_t lim[][2] = {
+        {0x500u, FUXI_LIM(3, 9, 4, 10)},   {0x504u, 0u}, {0x508u, FUXI_LIM(1, 63, 0, 63)},
+        {0x520u, FUXI_LIM(9, 9, 12, 12)},  {0x524u, 0u}, {0x528u, FUXI_LIM(10, 10, 0, 0)},
+        {0x540u, FUXI_LIM(9, 9, 24, 24)},  {0x544u, 0u}, {0x548u, FUXI_LIM(20, 20, 0, 0)},
+        {0x560u, FUXI_LIM(0, 63, 0, 63)},  {0x564u, 0u}, {0x568u, FUXI_LIM(1, 63, 0, 63)},
+        {0x580u, FUXI_LIM(22, 22, 16, 16)}, {0x584u, 0u}, {0x588u, FUXI_LIM(16, 16, 0, 0)},
+        {0x600u, FUXI_LIM(6, 6, 5, 5)},    {0x604u, 0u}, {0x608u, 0u}, {0x60cu, FUXI_LIM(39, 39, 0, 0)},
+        {0x620u, FUXI_LIM(0, 3, 0, 3)},    {0x624u, 0u}, {0x628u, 0u}, {0x62cu, 0u},
+        {0x640u, FUXI_LIM(0, 63, 0, 63)},  {0x644u, 0u}, {0x648u, 0u}, {0x64cu, 0u},
+    };
+#undef FUXI_LIM
+    printf("FUXI_MODEM: ipa-data hwcfg %s, boot values: comp %#x qsb %#x/%#x src %#x %#x %#x %#x %#x dst %#x %#x %#x\n",
+           on ? "on" : "off", fuxi_dp_rd(r, 0x48u), fuxi_dp_rd(r, 0x70u), fuxi_dp_rd(r, 0x74u),
+           fuxi_dp_rd(r, 0x500u), fuxi_dp_rd(r, 0x520u), fuxi_dp_rd(r, 0x540u), fuxi_dp_rd(r, 0x560u),
+           fuxi_dp_rd(r, 0x580u), fuxi_dp_rd(r, 0x600u), fuxi_dp_rd(r, 0x60cu), fuxi_dp_rd(r, 0x620u));
+    if (!on) return;
+    fuxi_dp_wr(r, 0x48u, fuxi_dp_rd(r, 0x48u) | (1u << 7) | (1u << 8)); /* GSI_MULTI_INORDER_RD/WR_DIS */
+    fuxi_dp_wr(r, 0x70u, 0u);                 /* QSB_MAX_WRITES: unlimited */
+    fuxi_dp_wr(r, 0x74u, 12u | (8u << 4));    /* QSB_MAX_READS: DDR 12, PCIe 8 */
+    for (unsigned i = 0; i < sizeof lim / sizeof lim[0]; ++i) fuxi_dp_wr(r, lim[i][0], lim[i][1]);
+    __asm__ volatile("dsb sy" ::: "memory");
+    printf("FUXI_MODEM: ipa-data hwcfg written: comp %#x src %#x dst %#x %#x\n",
+           fuxi_dp_rd(r, 0x48u), fuxi_dp_rd(r, 0x500u), fuxi_dp_rd(r, 0x600u), fuxi_dp_rd(r, 0x60cu));
+}
+
 static void fuxi_ipa_data_setup(void)
 {
     const int mode = fuxi_ipa_data_wanted();
@@ -536,6 +571,8 @@ static void fuxi_ipa_data_setup(void)
     fuxi_ipa_dp.tx_bufs_pa = fuxi_ipa_dp.dma_phys + 0x2000u;
     fuxi_ipa_dp.rx_bufs    = fuxi_ipa_dp.tx_bufs + FUXI_IPA_RING_COUNT * FUXI_IPA_BUF_BYTES;
     fuxi_ipa_dp.rx_bufs_pa = fuxi_ipa_dp.tx_bufs_pa + FUXI_IPA_RING_COUNT * FUXI_IPA_BUF_BYTES;
+
+    if (mode == 1) fuxi_ipa_hw_config(fuxi_ipa_dp.ipa_reg);
 
     /* Program AP_MODEM_TX (ep 2) & AP_MODEM_RX (ep 23) matching mainline ipa_endpoint.c + ipa_reg.h */
     if (mode == 1 || mode == 2 || mode == 4 || mode == 5) {
