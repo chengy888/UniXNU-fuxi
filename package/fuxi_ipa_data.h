@@ -651,4 +651,30 @@ static void fuxi_ipa_data_poll(void (*receiver)(uint32_t, const uint8_t *, uint3
     }
 }
 
+/* claude 12-13: cc3 dialled (WDS start ok, pdp_ip0 IPv4) and pdp_ip0 handed 689 packets down but got 0 back; nothing said
+   whether the GSI took them. Every 10 s: software counters, the TX/RX channel and event ring contexts (state, RP/WP words)
+   and the first TX/RX event slots in memory, so a TX the hardware never consumed shows apart from an RX that never came. */
+static void fuxi_ipa_data_report(unsigned second)
+{
+    if (!fuxi_ipa_dp.ready || second % 10u) return;
+    const vm_offset_t g = fuxi_ipa_dp.gsi_reg;
+    const uint32_t tch = FUXI_IPA_V55_TX_CH, rch = FUXI_IPA_V55_RX_CH;
+    printf("FUXI_MODEM: ipa-dp %u s: tx_ok %llu tx_err %llu rx_ok %llu rx_frames %llu tx_prod %u rx_prod %u rx_ev_cons %u err_log %#x\n",
+           second, (unsigned long long)fuxi_ipa_dp.tx_ok, (unsigned long long)fuxi_ipa_dp.tx_err,
+           (unsigned long long)fuxi_ipa_dp.rx_ok, (unsigned long long)fuxi_ipa_dp.rx_frames,
+           fuxi_ipa_dp.tx_prod, fuxi_ipa_dp.rx_prod, fuxi_ipa_dp.rx_ev_cons, fuxi_dp_rd(g, FUXI_GSI_ERROR_LOG));
+    printf("FUXI_MODEM: ipa-dp %u s: txch c0 %#x c4 %#x c6 %#x | rxch c0 %#x c4 %#x c6 %#x | ev0 c0 %#x c4 %#x c6 %#x | ev1 c0 %#x c4 %#x c6 %#x\n",
+           second, fuxi_dp_rd(g, FUXI_GSI_CH_CNTXT_0(tch)), fuxi_dp_rd(g, FUXI_GSI_CH_CNTXT_0(tch) + 0x10u),
+           fuxi_dp_rd(g, FUXI_GSI_CH_CNTXT_0(tch) + 0x18u), fuxi_dp_rd(g, FUXI_GSI_CH_CNTXT_0(rch)),
+           fuxi_dp_rd(g, FUXI_GSI_CH_CNTXT_0(rch) + 0x10u), fuxi_dp_rd(g, FUXI_GSI_CH_CNTXT_0(rch) + 0x18u),
+           fuxi_dp_rd(g, FUXI_GSI_EV_CNTXT_0(FUXI_IPA_V55_TX_EV)), fuxi_dp_rd(g, FUXI_GSI_EV_CNTXT_4(FUXI_IPA_V55_TX_EV)),
+           fuxi_dp_rd(g, FUXI_GSI_EV_CNTXT_0(FUXI_IPA_V55_TX_EV) + 0x18u), fuxi_dp_rd(g, FUXI_GSI_EV_CNTXT_0(FUXI_IPA_V55_RX_EV)),
+           fuxi_dp_rd(g, FUXI_GSI_EV_CNTXT_4(FUXI_IPA_V55_RX_EV)), fuxi_dp_rd(g, FUXI_GSI_EV_CNTXT_0(FUXI_IPA_V55_RX_EV) + 0x18u));
+    struct fuxi_gsi_event *te = &fuxi_ipa_dp.tx_ev[0], *re = &fuxi_ipa_dp.rx_ev[fuxi_ipa_dp.rx_ev_cons & (FUXI_IPA_RING_COUNT - 1u)];
+    fuxi_dp_dcache_clean(te, sizeof *te); fuxi_dp_dcache_clean(re, sizeof *re);
+    printf("FUXI_MODEM: ipa-dp %u s: tx_ev[0] ptr %#llx len %u code %u type %u ch %u | rx_ev[cons] ptr %#llx len %u code %u type %u ch %u\n",
+           second, (unsigned long long)te->xfer_ptr, te->len, te->code, te->type, te->chid,
+           (unsigned long long)re->xfer_ptr, re->len, re->code, re->type, re->chid);
+}
+
 #endif /* FUXI_IPA_DATA_H */

@@ -1377,6 +1377,7 @@ void fuxi_modem_report(unsigned second)
            link->tftp.writes, link->tftp.missing, link->tftp.sends_failed);
     printf("FUXI modem: %u s: the ipa host was announced %u times and asked %u\n", second,
            link->ipa_host_announces, link->ipa_host_requests);
+    fuxi_ipa_data_report(second);
     if (link->last_error[0]) printf("FUXI modem: last error: %s\n", link->last_error);
 }
 
