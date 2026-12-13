@@ -664,9 +664,10 @@ static IMP gOrigMescalSessPrime, gOrigMescalSessPrimeBag, gOrigMescalSessEstab, 
 static BOOL gHookedMescalSessSign, gHookedMescalSessSignBag, gHookedMescalSessPrivSign;
 static BOOL gHookedMescalSessPrime, gHookedMescalSessPrimeBag, gHookedMescalSessEstab, gHookedMescalSessVerify, gHookedMescalSessVerifyPrime;
 static IMP gOrigMescalFpInit, gOrigMescalFpInit2, gOrigMescalFpComplete, gOrigMescalFpComplete2;
-static IMP gOrigMescalFpExchange, gOrigMescalFpSign, gOrigMescalFpPrime, gOrigMescalFpVerify, gOrigMescalFpVerifyPrime;
+static IMP gOrigMescalFpExchange, gOrigMescalFpExchangeLK, gOrigMescalFpSign, gOrigMescalFpPrime, gOrigMescalFpVerify, gOrigMescalFpVerifyPrime;
 static BOOL gHookedMescalFpInit, gHookedMescalFpInit2, gHookedMescalFpComplete, gHookedMescalFpComplete2;
-static BOOL gHookedMescalFpExchange, gHookedMescalFpSign, gHookedMescalFpPrime, gHookedMescalFpVerify, gHookedMescalFpVerifyPrime;
+static BOOL gHookedMescalFpExchange, gHookedMescalFpExchangeLK, gHookedMescalFpSign, gHookedMescalFpPrime, gHookedMescalFpVerify, gHookedMescalFpVerifyPrime;
+static bool gRedwoodLoaded = false;
 static IMP gOrigPatFetch;
 static BOOL gHookedPatFetch;
 static IMP gOrigAmsPromiseFinishErr;
@@ -960,7 +961,9 @@ static NSData *fuxi_sapd_sign(NSData *payload) {
     addr.sin_port = htons(8099);
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        os_log(gLog, "FuxiMescal: sapd connect(127.0.0.1:8099) failed errno=%d", errno);
+        int e = errno;
+        os_log(gLog, "FuxiMescal: sapd connect(127.0.0.1:8099) failed errno=%d", e);
+        NSLog(@"FuxiMescal: %s sapd connect(127.0.0.1:8099) failed errno=%d", getprogname() ?: "?", e);
         close(fd);
         return nil;
     }
@@ -981,8 +984,16 @@ static NSData *fuxi_sapd_sign(NSData *payload) {
     NSRange r = [resp rangeOfData:sep options:0 range:NSMakeRange(0, resp.length)];
     if (r.location == NSNotFound) return nil;
     NSString *statusLine = [[NSString alloc] initWithBytes:resp.bytes length:MIN((NSUInteger)32, r.location) encoding:NSUTF8StringEncoding];
-    if (![statusLine containsString:@"200"]) return nil;
+    if (![statusLine containsString:@"200"]) {
+        NSLog(@"FuxiMescal: %s sapd HTTP non-200 status=%@ body=%luB", getprogname() ?: "?", statusLine, (unsigned long)(resp.length - NSMaxRange(r)));
+        return nil;
+    }
     NSData *sig = [resp subdataWithRange:NSMakeRange(NSMaxRange(r), resp.length - NSMaxRange(r))];
+    static int sLogCount = 0;
+    if (sLogCount < 8) {
+        sLogCount++;
+        NSLog(@"FuxiMescal: %s sapd /sign %luB -> %luB", getprogname() ?: "?", (unsigned long)payload.length, (unsigned long)sig.length);
+    }
     return sig.length > 0 ? sig : nil;
 }
 
@@ -1123,6 +1134,14 @@ static id fuxi_mescal_fp_exchange(id self, SEL _cmd, id data, NSError **err) {
     if (err) *err = nil;
     static const uint8_t kOk = 0x01;
     fuxi_con_log("[fuxi-mescal] %s fp.exchangeData bypassed (sapd handles SAP)", getprogname() ?: "?");
+    return [NSData dataWithBytes:&kOk length:1];
+}
+
+static id fuxi_mescal_fp_exchange_lk(id self, SEL _cmd, id data, id logKey, NSError **err) {
+    (void)self; (void)_cmd; (void)data; (void)logKey;
+    if (err) *err = nil;
+    static const uint8_t kOk = 0x01;
+    fuxi_con_log("[fuxi-mescal] %s fp.exchangeData:logKey bypassed (sapd handles SAP)", getprogname() ?: "?");
     return [NSData dataWithBytes:&kOk length:1];
 }
 
@@ -1354,11 +1373,13 @@ static void fuxi_install_hooks(void) {
             fuxi_swizzle(mfp, "isComplete", (IMP)fuxi_mescal_fp_complete, &gOrigMescalFpComplete, &gHookedMescalFpComplete, "-[AMSMescalFairPlay isComplete]");
             fuxi_swizzle(mfp, "complete", (IMP)fuxi_mescal_fp_complete, &gOrigMescalFpComplete2, &gHookedMescalFpComplete2, "-[AMSMescalFairPlay complete]");
             fuxi_swizzle(mfp, "exchangeData:error:", (IMP)fuxi_mescal_fp_exchange, &gOrigMescalFpExchange, &gHookedMescalFpExchange, "-[AMSMescalFairPlay exchangeData:error:]");
+            fuxi_swizzle(mfp, "exchangeData:logKey:error:", (IMP)fuxi_mescal_fp_exchange_lk, &gOrigMescalFpExchangeLK, &gHookedMescalFpExchangeLK, "-[AMSMescalFairPlay exchangeData:logKey:error:]");
             fuxi_swizzle(mfp, "signData:error:", (IMP)fuxi_mescal_fp_sign, &gOrigMescalFpSign, &gHookedMescalFpSign, "-[AMSMescalFairPlay signData:error:]");
             fuxi_swizzle(mfp, "primeSignatureForData:error:", (IMP)fuxi_mescal_fp_prime, &gOrigMescalFpPrime, &gHookedMescalFpPrime, "-[AMSMescalFairPlay primeSignatureForData:error:]");
             fuxi_swizzle(mfp, "verifySignature:forData:error:", (IMP)fuxi_mescal_fp_verify, &gOrigMescalFpVerify, &gHookedMescalFpVerify, "-[AMSMescalFairPlay verifySignature:forData:error:]");
             fuxi_swizzle(mfp, "verifyPrimeSignature:error:", (IMP)fuxi_mescal_fp_verify_prime, &gOrigMescalFpVerifyPrime, &gHookedMescalFpVerifyPrime, "-[AMSMescalFairPlay verifyPrimeSignature:error:]");
         }
+        if (!gRedwoodLoaded) {
         Class pat = objc_getClass("NSPPrivateAccessTokenFetcher");
         fuxi_swizzle(pat, "fetchTokenWithQueue:completionHandler:", (IMP)fuxi_pat_fetch, &gOrigPatFetch, &gHookedPatFetch, "-[NSPPrivateAccessTokenFetcher fetchTokenWithQueue:completionHandler:]");
         Class mp = objc_getClass("AMSMutablePromise");
@@ -1369,6 +1390,7 @@ static void fuxi_install_hooks(void) {
         fuxi_swizzle(ures, "object", (IMP)fuxi_ams_url_result_obj, &gOrigAmsUrlResultObj, &gHookedAmsUrlResultObj, "-[AMSURLResult object]");
         Class usess = objc_getClass("AMSURLSession");
         fuxi_swizzle(usess, "dataTaskPromiseWithRequest:", (IMP)fuxi_ams_sess_data_task, &gOrigAmsSessDataTask, &gHookedAmsSessDataTask, "-[AMSURLSession dataTaskPromiseWithRequest:]");
+        }
         Class amsAni = objc_getClass("AMSAnisette");
         if (amsAni) {
             Class meta = object_getClass(amsAni);
@@ -1444,9 +1466,13 @@ __attribute__((constructor)) static void fuxi_appleid_init(void) {
         os_log(gLog, "FuxiAppleID: %{public}s dlopen(libRedwoodStore.dylib) -> %p err=%{public}s", prog, h, rw_err);
         /* os_log format strings outside the shared cache are dropped by fuxi-logdump; NSLog's are inside it. */
         NSLog(@"FuxiAppleID: %s dlopen(libRedwoodStore.dylib) -> %p err=%s", prog, h, rw_err);
-        /* Redwood owns bag shim + Mescal (via sapd :8099). Its anisette hooks stay off without
-         * anisette_url.txt, so keep our keychain + anisette roles alongside it. */
-        gRoles = h ? (kRoleKeychain | kRoleAnisette)
+        gRedwoodLoaded = (h != NULL);
+        /* Redwood owns bag/storefront/purchase hooks, but on iOS 27 fuxi its AMSMescalFairPlay
+         * init probe succeeds against kernel FairPlayIOKit (without kRwFpStubKey) so exchangeData
+         * falls through to native SAPExchange (-42036 -> AMSErrorDomain 304), and it misses
+         * +signatureFromData:type:bag:error: / primeSignatureForData:. Keep kRoleMescal active
+         * so FuxiAppleID routes all 19 Mescal selectors directly over TCP to sapd:8099. */
+        gRoles = h ? (kRoleKeychain | kRoleAnisette | kRoleMescal)
                    : (kRoleKeychain | kRoleBagShim | kRoleFairPlayUA | kRoleAnisette | kRoleMescal);
     } else if (!strcmp(prog, "appleaccountd")) {
         gRoles = kRoleKeychain | kRoleAbsinthe | kRoleAnisette;
