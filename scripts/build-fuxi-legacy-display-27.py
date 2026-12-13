@@ -809,6 +809,13 @@ def adapt_fuxi_legacy_display(source):
             '                srcRect,physDst,half?1:0,half?halfTable():nullptr,0xff000000U);'
         )
         source = source.replace(blit_old, blit_new, 1)
+    # GopFramebuffer PR #10: tighten direct-scanout fence (200->100 us) and latch (500->200 us) poll cadence.
+    for old_us, new_us in (
+        ('fenceTimer->setTimeoutUS(200);', 'fenceTimer->setTimeoutUS(100);'),
+        ('latchTimer->setTimeoutUS(500);', 'latchTimer->setTimeoutUS(200);'),
+    ):
+        if old_us in source:
+            source = source.replace(old_us, new_us)
     return source
 
 
