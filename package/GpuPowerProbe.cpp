@@ -2334,6 +2334,9 @@ void gmuPrerequisites(const gpb_result &r) {
         if (ShengGmuCommandDbInputs && ShengGmuBuildStartup) {
             gVoteInputs = {};
             gVoteInputs.chip_id = 0x43050a01;   // a6xx_catalog.c A740 chip_ids, the ID ShengGmuVotes is pinned to
+            // Kerfand edb3f54 (r309) turns ACD on: the OPPs carry qcom,opp-acd-level and 475 MHz and up hung without it. Here it is
+            // `gpu-acd=1` (default off) so one image compares both.
+            gVoteInputs.enable_acd = bootArg("gpu-acd", 0) ? 1u : 0u;
             parse = ShengGmuCommandDbInputs(gCmdDb, kCmdDbBytes, version, &gVoteInputs);
             if (parse == ShengGmuDbSuccess) build = ShengGmuBuildStartup(&gVoteInputs, &gStartup);
         } else parse = 8;
