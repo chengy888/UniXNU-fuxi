@@ -532,6 +532,16 @@ static void fuxi_ipa_data_setup(void)
         fuxi_dp_wr(r, FUXI_IPA_ENDP_HDR_EXT(FUXI_IPA_V55_TX_EP), 1u); /* HDR_ENDIANNESS only on TX */
         fuxi_dp_wr(r, FUXI_IPA_ENDP_MODE(FUXI_IPA_V55_TX_EP), 0u); /* IPA_BASIC */
         fuxi_dp_wr(r, FUXI_IPA_ENDP_AGGR(FUXI_IPA_V55_TX_EP), 0u);
+        {   /* 12-13 Gemini/Claude: mainline ipa_endpoint_init_deaggr() writes ENDP_INIT_DEAGGR = 0 on every TX endpoint
+             * (MAX_PACKET_LEN 0 = not enforced) and ipa_endpoint_init_nat() writes NAT bypass (0); we wrote neither, so
+             * whatever the boot chain left stayed. bb2 died a second after the first 1420-byte uplink packets. */
+            const uint32_t deaggr0 = fuxi_dp_rd(r, FUXI_IPA_ENDP_DEAGGR(FUXI_IPA_V55_TX_EP));
+            const uint32_t nat0 = fuxi_dp_rd(r, FUXI_IPA_ENDP_NAT(FUXI_IPA_V55_TX_EP));
+            fuxi_dp_wr(r, FUXI_IPA_ENDP_DEAGGR(FUXI_IPA_V55_TX_EP), 0u);
+            fuxi_dp_wr(r, FUXI_IPA_ENDP_NAT(FUXI_IPA_V55_TX_EP), 0u);
+            printf("FUXI_MODEM: ipa-data tx ep %u deaggr %#x -> %#x, nat %#x -> %#x\n", FUXI_IPA_V55_TX_EP, deaggr0,
+                   fuxi_dp_rd(r, FUXI_IPA_ENDP_DEAGGR(FUXI_IPA_V55_TX_EP)), nat0, fuxi_dp_rd(r, FUXI_IPA_ENDP_NAT(FUXI_IPA_V55_TX_EP)));
+        }
         fuxi_dp_wr(r, FUXI_IPA_ENDP_SEQ(FUXI_IPA_V55_TX_EP), 0x04u); /* IPA_SEQ_2_PASS_SKIP_LAST_UC = 0x04 (ipa_reg.h) */
         fuxi_dp_wr(r, FUXI_IPA_ENDP_STATUS(FUXI_IPA_V55_TX_EP), 1u | (21u << 1)); /* STATUS_EN + MODEM_AP_RX ep 21 */
 
