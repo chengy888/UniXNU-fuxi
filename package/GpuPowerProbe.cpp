@@ -2427,6 +2427,10 @@ extern "C" void fuxi_gpu_dcvs_wake(void) {
     }
 }
 
+// Claude 12-13: GopFramebuffer f768618 calls this (weak import) when a direct-scanout swap starts waiting on a GPU fence;
+// wake the DCVS thread so animations and scrolling without touch raise the GPU clock too.
+extern "C" void sheng_gpu_note_display_wait(void) {fuxi_gpu_dcvs_wake();}
+
 extern "C" void sheng_gpu_power_probe(void) {
     unsigned mode = 0;
     if (!PE_parse_boot_argn("gpu-power", &mode, sizeof mode) || !mode || native_gpu_power_stage) return;
