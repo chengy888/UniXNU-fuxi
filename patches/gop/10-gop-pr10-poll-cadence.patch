@@ -1,0 +1,22 @@
+diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
+index 3a4a6cf..6457feb 100644
+--- a/NativeLegacyDisplay.cpp
++++ b/NativeLegacyDisplay.cpp
+@@ -1024,7 +1024,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+             native_adreno_arm_display_watch(e1SurfTarget[0],e1SurfTarget[1],fenceTarget,useSurf);
+             fenceTimer->setTimeoutUS(12000);
+         } else {
+-            fenceTimer->setTimeoutUS(200);
++            fenceTimer->setTimeoutUS(100);
+         }
+         return false;
+     }
+@@ -1140,7 +1140,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+         if(!latchTimer)return;
+         if(!gopVsyncPll) {
+             latchCoarseWake=false;
+-            latchTimer->setTimeoutUS(500);
++            latchTimer->setTimeoutUS(200);
+             return;
+         }
+         const uint64_t now=mach_absolute_time();

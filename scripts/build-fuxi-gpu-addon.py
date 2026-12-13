@@ -161,6 +161,20 @@ def adapt_fuxi_plugin(source):
         raise SystemExit('Cannot locate the AdrenoMetal render-server initialization')
     source = source.replace(entry, service_selection + '\n' + entry, 1)
 
+    # Ported verbatim from Mrioosts/UniXNU-fuxi 58bc9bb (12-14 Claude): disable in-process background shader priming
+    # inside backboardd by default (opt-in via gpu-prime=1): on iOS 27 (V57AP), native-metal-prime compiles giant unused
+    # OS .metallib shaders inside backboardd until Mesa Turnip ir3_spill exhausts backboardd's allocator (~15 min uptime)
+    # and dereferences NULL (SIGSEGV -> backboardd respawn -> lockscreen respring).
+    # On-demand shader compilation and persistent disk caching remain active.
+    prime_guard = '        if (!bootArgSet("gpu-prime=0")) pthread_create(&primer, &attributes, [](void *) -> void * {'
+    if source.count(prime_guard) != 1:
+        raise SystemExit('Cannot locate native-metal-prime guard in NativeAdrenoMetalPlugin.mm')
+    source = source.replace(
+        prime_guard,
+        '        if (bootArgSet("gpu-prime=1")) pthread_create(&primer, &attributes, [](void *) -> void * {',
+        1,
+    )
+
     # Capture the error from the actual attempt. A skipped directory or an
     # Objective-C exception does not set the bridge's thread-local error.
     order = '        static const unsigned order[] = {6, 5, 4, 0, 1, 2, 3};'
@@ -952,9 +966,28 @@ def main():
     #    configure CA_DISPLAY_EDR_HEADROOM / CA_FP16_MIN_HEADROOM / CA_ALLOW_EDR_MIRRORING safely.
     frontend = unixnu / 'drivers/AdrenoMetal/NativeBridgeMetalFrontend.mm'
     plugin_mm = unixnu / 'drivers/AdrenoMetal/NativeAdrenoMetalPlugin.mm'
+    # Ported from Mrioosts/UniXNU-fuxi 28d961a (12-14 Claude): metal2vulkan buffer parameter base alignment capped at
+    # 4 bytes, so backboardd's 4-byte-aligned uniform ring offsets are no longer refused (BufferOffsetAlignment).
+    bridge_script = unixnu / 'scripts/build-adreno-metal-bridge.py'
+    m2v_align_patch = device / 'patches/metal2vulkan-4b-buffer-alignment.patch'
     restores = []
+    m2v_patched = False
     try:
         if args.target in ('ios', 'ios27'):
+            if not m2v_align_patch.is_file():
+                raise SystemExit(f'fuxi gpu addon: missing patch {m2v_align_patch}')
+            if bridge_script.is_file():
+                btext = bridge_script.read_text()
+                b_old = "    '0096-consumer-worker-start.patch',\n]]"
+                b_new = (
+                    "    '0096-consumer-worker-start.patch',\n"
+                    f"]] + [Path({str(m2v_align_patch)!r})]"
+                )
+                if b_old not in btext:
+                    raise SystemExit('fuxi gpu addon: build-adreno-metal-bridge.py PATCHES anchor not found')
+                restores.append((bridge_script, btext))
+                bridge_script.write_text(btext.replace(b_old, b_new, 1))
+                m2v_patched = True
             if frontend.is_file():
                 text = frontend.read_text()
                 updated = text
@@ -1089,6 +1122,13 @@ def main():
     finally:
         for path, original in restores:
             path.write_text(original)
+        if m2v_patched:
+            m2v_cache = unixnu / '.cache/gpu-reference/metal2vulkan'
+            if (m2v_cache / '.git').exists():
+                subprocess.run(
+                    ['git', '-C', str(m2v_cache), 'checkout', '--', 'crates/metal2vulkan/src/memory/plan.rs'],
+                    check=False,
+                )
     wifi_report = None
     wifi_cache_report = None
     appleid_report = None
