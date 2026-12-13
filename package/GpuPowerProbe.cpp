@@ -1847,6 +1847,7 @@ volatile uint32_t native_gpu_dcvs_windows[8];
 extern volatile uint32_t native_hid_input_events[8] __attribute__((weak_import));
 // fuxi: FuxiTouchProbe.cpp's publish() adds 2 per touch frame; NativeHidInput's event [6] never moves on iOS 27 (FTS path).
 extern volatile uint32_t native_touch_seq __attribute__((weak_import));
+extern volatile uint64_t native_legacy_last_display_wait;            // fuxi: strongly defined in NativeLegacyDisplay.cpp
 bool sheng_thermal_boost_snapshot(ShengThermalBoostSnapshot *out);   // fuxi: ThermalProbe.cpp is always linked
 }
 uint64_t gpuBusyTicks() {
@@ -1903,6 +1904,7 @@ void gpuPerfTick(uint64_t busyTicks) {
 volatile bool gGpuDisplayPowered = true;
 static volatile uint32_t gGpuDcvsWakeSeq;
 static volatile uint32_t gGpuDcvsWantInputWake;
+static volatile uint32_t gGpuDcvsIdle;
 void gpuDcvsThread(void *, wait_result_t) {
     ShengGmuIo &io = gColdDevice.io;
     unsigned floor = bootArg("gpu-dcvs-min", 3);
@@ -1998,11 +2000,13 @@ void gpuDcvsThread(void *, wait_result_t) {
         uint64_t peak = 0;
         for (unsigned i = 0; i < keep; ++i) if (kept[i] > peak) peak = kept[i];
         runNs = busyNs * 100 >= ns * 95 ? runNs + ns : 0;
-        // Upstream PR #177 GPU DCVS (ThermalPolicy.h sheng_gpu_dcvs_decide). fuxi: the display-bound top lock (gpu-dcvs-display-top)
-        // is left out (upstream default off), so native_legacy_last_display_wait is not read here.
+        // Upstream PR #177 GPU DCVS (ThermalPolicy.h sheng_gpu_dcvs_decide): wire gpu-dcvs-display-top=1 to
+        // native_legacy_last_display_wait so active display-bound framing can lock top GPU clock on demand.
+        const uint64_t dispWait = __atomic_load_n(&native_legacy_last_display_wait, __ATOMIC_RELAXED);
+        uint64_t dispAgeNs = UINT64_MAX;
+        if (dispWait && t >= dispWait) absolutetime_to_nanoseconds(t - dispWait, &dispAgeNs);
         const bool lightActive = dispOn && sumBusy * 100 >= sumNs * 3;
-        const bool displayBound = false;
-        (void)displayTop;
+        const bool displayBound = displayTop && lightActive && dispAgeNs <= 250000000ull;
         // Configurable active floor (default level 3 = 348 MHz); DDR bandwidth is held by CpuFreqProbe mem_bcm during framing.
         const unsigned activeFloor = floor > activeMin ? floor : activeMin;
         uint64_t quiet = 0;
@@ -2029,7 +2033,8 @@ void gpuDcvsThread(void *, wait_result_t) {
         const unsigned thermalCap = lastThermalCap;
         if (!dispOn) {touchEnd = 0; wakeEnd = 0;}   // fuxi: no touch/wake boosts with the panel off
         if (dispOn && active && idle) {
-            idle = false; wakeEnd = t + wakeAbs; native_gpu_dcvs[14] = native_gpu_dcvs[14] + 1;
+            idle = false; __atomic_store_n(&gGpuDcvsIdle, 0u, __ATOMIC_RELEASE);
+            wakeEnd = t + wakeAbs; native_gpu_dcvs[14] = native_gpu_dcvs[14] + 1;
         }
         sheng_gpu_dcvs_decision dec = sheng_gpu_dcvs_decide(
             kGpuMHz, kGpuTop, cur, floor, activeFloor, thermalCap, down, hold,
@@ -2042,7 +2047,10 @@ void gpuDcvsThread(void *, wait_result_t) {
         down = dec.down;
         const bool rested = dec.rested != 0;
         if (rested && !idle) native_gpu_dcvs_windows[6] = native_gpu_dcvs_windows[6] + 1;
-        if (rested) idle = true;
+        if (rested) {
+            idle = true;
+            __atomic_store_n(&gGpuDcvsIdle, 1u, __ATOMIC_RELEASE);
+        }
         if (want != cur) {
             const bool voted = gpuVote(want);
             const uint32_t slot = native_gpu_dcvs_log_count & 255;
@@ -2427,9 +2435,12 @@ extern "C" void fuxi_gpu_dcvs_wake(void) {
     }
 }
 
-// Claude 12-13: GopFramebuffer f768618 calls this (weak import) when a direct-scanout swap starts waiting on a GPU fence;
-// wake the DCVS thread so animations and scrolling without touch raise the GPU clock too.
-extern "C" void sheng_gpu_note_display_wait(void) {fuxi_gpu_dcvs_wake();}
+// GopFramebuffer f768618 calls this when a direct-scanout swap enters a GPU fence wait:
+// only wake the DCVS thread when the GPU is currently rested/idle so a first frame after pause
+// boosts immediately without truncating active 16 ms DCVS windows on every 120 Hz swap.
+extern "C" void sheng_gpu_note_display_wait(void) {
+    if (__atomic_load_n(&gGpuDcvsIdle, __ATOMIC_ACQUIRE)) fuxi_gpu_dcvs_wake();
+}
 
 extern "C" void sheng_gpu_power_probe(void) {
     unsigned mode = 0;
