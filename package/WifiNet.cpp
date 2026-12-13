@@ -1733,6 +1733,21 @@ void autoJoin(void *, wait_result_t) {
         cmd.ssid_len = static_cast<uint32_t>(sl);
         memcpy(cmd.ssid, ssid, sl);
       }
+      // WifiScan.h: every-band (mhz_count=0) scan takes ~15.7 s on WCN7850, past the 12 s timeout,
+      // ending with 0 networks. Scan 2.4 GHz + UNII-1/3 (20 ch) first, then UNII-2 (16 ch) on odd rounds.
+      static const uint32_t kPrimaryMhz[] = {
+        2412, 2417, 2422, 2427, 2432, 2437, 2442, 2447, 2452, 2457, 2462,
+        5180, 5200, 5220, 5240, 5745, 5765, 5785, 5805, 5825,
+      };
+      static const uint32_t kSecondaryMhz[] = {
+        2467, 2472, 5260, 5280, 5300, 5320, 5500, 5520, 5540, 5560, 5580, 5600, 5620, 5640, 5660, 5680, 5700,
+      };
+      const bool sec = (round & 1u) != 0;
+      const uint32_t *freqs = sec ? kSecondaryMhz : kPrimaryMhz;
+      const uint32_t nfreqs = static_cast<uint32_t>(sec ? (sizeof kSecondaryMhz / sizeof kSecondaryMhz[0])
+                                                        : (sizeof kPrimaryMhz / sizeof kPrimaryMhz[0]));
+      cmd.mhz_count = nfreqs;
+      memcpy(cmd.mhz, freqs, nfreqs * sizeof(uint32_t));
       const int rc = submit_cmd(cmd);
       // claude 12-13: every boot the 4 s scan ends at 16 s with 0 networks and no scan is logged again until ~28 s, so Wi-Fi
       // joins only at ~41 s. Log what each round's scan request returned and the radio/scan state it saw.

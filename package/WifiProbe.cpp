@@ -629,7 +629,7 @@ void endpointLinkSetup(uint64_t sinkAddress) {
 // ---- Stage 6: the WiFi module (Ath12kWifi) on this board. It does its own chip power-up, MHI boot, QRTR/QMI and driver start; the board provides
 // register access, configuration space, DMA memory from the endpoint's SMMU window, Data firmware files, a clock and a log.
 // The block table is allocated once, at the first start (a static table would sit in the kernel's __DATA).
-constexpr unsigned kArenaBlocks = 16384;
+constexpr unsigned kArenaBlocks = 32768;
 struct Arena {uint8_t *va; uint64_t iova; size_t bytes; struct Block {uint32_t off, size; bool used;} *blocks; unsigned count; size_t used, peak; unsigned failures;} gArena;
 bool arenaInit() {
     if (&native_ufs_extra_va == nullptr || !native_ufs_extra_va || !native_ufs_extra_bytes) return false;
@@ -709,9 +709,13 @@ uint64_t pNowNs() {uint64_t ns = 0; absolutetime_to_nanoseconds(mach_absolute_ti
 uint64_t pBootNs() {uint64_t ns = 0; absolutetime_to_nanoseconds(mach_continuous_time(), &ns); return ns;}
 void pBusyDelayUs(unsigned int us) { IODelay(us); }
 uint64_t pNow() {return pNowNs() / 1000000;}
-void pSleep(unsigned ms) {IOSleep(ms);}
 volatile uint32_t gMsiPending;
 bool gMsiAttached;
+void msiWait(unsigned ms);
+void pSleep(unsigned ms) {
+    if (gMsiAttached && ms > 0) msiWait(ms);
+    else IOSleep(ms);
+}
 void pPoll() {
     nw_wifi_irq_mode(gMsiAttached);
     const uint32_t pending = __atomic_exchange_n(&gMsiPending, 0u, __ATOMIC_ACQ_REL);
@@ -1258,7 +1262,7 @@ void wifiStack(volatile uint32_t *m, uint64_t barBytes) {
             if (gMsiAttached) {const unsigned wait = nw_wifi_wait_ms(1000); if (wait) msiWait(wait);}
             else IOSleep(1);
             sliceStarted = pNowNs();
-        } else if (pNowNs() - sliceStarted >= 2000000) {
+        } else if (pNowNs() - sliceStarted >= 4000000) {
             // Let ready network/input threads run between sustained batches.
             // This checks pending preemption without adding a fixed sleep.
             thread_yield_to_preemption(); yields++; sliceStarted = pNowNs();
