@@ -1,0 +1,16 @@
+diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
+--- a/NativeLegacyDisplay.cpp
++++ b/NativeLegacyDisplay.cpp
+@@ -1310,7 +1310,11 @@
+         if(vsyncNext<=now){vsyncNext=now+vsyncInterval;native_legacy_vsync_observed(3,vsyncHz);}
+         if(gopVsyncPll && vsyncInterval && vsyncPllMaxSlew && vsyncPllAnchor &&
+            now>=vsyncPllAnchor && (now-vsyncPllAnchor)<=vsyncInterval*16ull && vsyncNext>vsyncPllAnchor) {
+-            const uint64_t rem=(vsyncNext-vsyncPllAnchor)%vsyncInterval;
++            // fuxi r311 (Kerfand edb3f54): render server's vsync leads hardware latch by 2 ms (phone vsync offset),
++            // so a frame taking up to 10.3 ms from vsync to GPU done still makes the latch one period later.
++            uint64_t leadAbs=0;nanoseconds_to_absolutetime(2000000ull,&leadAbs);
++            if(leadAbs>=vsyncInterval/2)leadAbs=0;
++            const uint64_t rem=(vsyncNext+leadAbs-vsyncPllAnchor)%vsyncInterval;
+             if(rem<=vsyncInterval/2) {
+                 uint64_t step=rem/2;
+                 if(step>vsyncPllMaxSlew)step=vsyncPllMaxSlew;
