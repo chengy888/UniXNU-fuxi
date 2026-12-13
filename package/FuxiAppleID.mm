@@ -1231,6 +1231,22 @@ static void fuxi_swizzle(Class cls, const char *selName, IMP replacement, IMP *o
 }
 
 static BOOL gHookedHactivate;
+static IMP gOrigAccountsdAkAuth;
+static BOOL gHookedAccountsdAkAuth;
+
+// Suppress accountsd background re-auth modal popups (akd passwordlessAuth -7075 -> SpringBoard
+// "Apple Account Verification" alert blocking the screen for 175 s until cancelled with -7003).
+// Only active in accountsd; user-initiated login in Preferences / AppStore is unaffected.
+static void fuxi_accountsd_ak_auth(id self, SEL _cmd, id ctx, void (^completion)(id, NSError *)) {
+    (void)self;
+    (void)_cmd;
+    (void)ctx;
+    fuxi_con_log("[fuxi-appleid] accountsd suppressed background AK authenticateWithContext (-7003)");
+    if (completion) {
+        NSError *err = [NSError errorWithDomain:@"AKAuthenticationError" code:-7003 userInfo:nil];
+        completion(nil, err);
+    }
+}
 
 static void fuxi_install_hooks(void) {
     os_unfair_lock_lock(&gLock);
@@ -1252,6 +1268,11 @@ static void fuxi_install_hooks(void) {
             Class meta = object_getClass(mgr);
             fuxi_swizzle(meta, "_keychainLock_addItem:forServiceName:username:accessGroup:accessibility:syncable:requiresTouchID:error:", (IMP)fuxi_acd_mgr_add, &gOrigAcdMgrAdd, &gHookedAcdMgrAdd, "+[ACDKeychainManager addItem]");
             fuxi_swizzle(meta, "_keychainLock_setItem:forServiceName:username:accessGroup:accessibility:syncable:requiresTouchID:options:error:", (IMP)fuxi_acd_mgr_set, &gOrigAcdMgrSet, &gHookedAcdMgrSet, "+[ACDKeychainManager setItem]");
+        }
+        const char *prog = getprogname();
+        if (prog && !strcmp(prog, "accountsd")) {
+            Class akCtrl = objc_getClass("AKAppleIDAuthenticationController");
+            fuxi_swizzle(akCtrl, "authenticateWithContext:completion:", (IMP)fuxi_accountsd_ak_auth, &gOrigAccountsdAkAuth, &gHookedAccountsdAkAuth, "-[AKAppleIDAuthenticationController authenticateWithContext:completion:] (accountsd quiet)");
         }
     }
 
