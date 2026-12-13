@@ -119,7 +119,7 @@ struct fuxi_ipa_data_state {
     uint8_t *cmd_pl, *table_va, *zero_va;
     uint8_t *tx_bufs, *rx_bufs;
     uint64_t tx_bufs_pa, rx_bufs_pa;
-    uint32_t tx_prod, tx_ev_cons;
+    uint32_t tx_prod, tx_ev_cons, tx_inflight;
     uint32_t rx_prod, rx_ev_cons;
     uint32_t cmd_prod, cmd_ev_cons;
     uint64_t tx_ok, rx_ok, rx_frames, tx_err;
@@ -570,9 +570,27 @@ static void fuxi_ipa_data_start(void)
     fuxi_ipa_dp.ready = 1;
 }
 
+static void fuxi_ipa_tx_drain(void)
+{
+    const vm_offset_t gsi = fuxi_ipa_dp.gsi_reg;
+    const uint32_t ev_base = (uint32_t)fuxi_ipa_dp.tx_ev_pa;
+    const uint32_t hw = fuxi_dp_rd(gsi, FUXI_GSI_EV_CNTXT_4(FUXI_IPA_V55_TX_EV));
+    if (!hw) return;
+    const uint32_t hw_idx = ((hw - ev_base) / 16u) & (FUXI_IPA_RING_COUNT - 1u);
+    while (fuxi_ipa_dp.tx_ev_cons != hw_idx) {
+        const uint32_t ei = fuxi_ipa_dp.tx_ev_cons;
+        fuxi_ipa_dp.tx_ev_cons = (ei + 1u) & (FUXI_IPA_RING_COUNT - 1u);
+        if (fuxi_ipa_dp.tx_inflight) fuxi_ipa_dp.tx_inflight--;
+        const uint64_t ev_db = fuxi_ipa_dp.tx_ev_pa + (uint64_t)ei * 16u;
+        fuxi_dp_wr(gsi, FUXI_GSI_EV_DOORBELL_0(FUXI_IPA_V55_TX_EV), (uint32_t)ev_db);
+    }
+}
+
 static int fuxi_ipa_data_send(uint32_t mux, const uint8_t *ip, uint32_t length)
 {
     if (!fuxi_ipa_dp.ready || !ip || !length || length + 4u > FUXI_IPA_BUF_BYTES) return ENETDOWN;
+    fuxi_ipa_tx_drain();
+    if (fuxi_ipa_dp.tx_inflight >= FUXI_IPA_RING_COUNT - 1u) return EBUSY;
     const uint32_t idx = fuxi_ipa_dp.tx_prod & (FUXI_IPA_RING_COUNT - 1u);
     uint8_t *buf = fuxi_ipa_dp.tx_bufs + (size_t)idx * FUXI_IPA_BUF_BYTES;
     /* 4-byte QMAP header: byte0=cd(0)|pad(0), byte1=mux_id, bytes2..3=be16(payload_len) */
@@ -590,6 +608,7 @@ static int fuxi_ipa_data_send(uint32_t mux, const uint8_t *ip, uint32_t length)
     fuxi_dp_dcache_clean(&fuxi_ipa_dp.tx_tre[idx], sizeof(struct fuxi_gsi_tre));
 
     fuxi_ipa_dp.tx_prod = (fuxi_ipa_dp.tx_prod + 1u) & (FUXI_IPA_RING_COUNT - 1u);
+    fuxi_ipa_dp.tx_inflight++;
     const uint64_t db = fuxi_ipa_dp.tx_tre_pa + (uint64_t)fuxi_ipa_dp.tx_prod * 16u;
     fuxi_dp_wr(fuxi_ipa_dp.gsi_reg, FUXI_GSI_CH_DOORBELL_0(FUXI_IPA_V55_TX_CH), (uint32_t)db);
     fuxi_ipa_dp.tx_ok++;
@@ -599,6 +618,7 @@ static int fuxi_ipa_data_send(uint32_t mux, const uint8_t *ip, uint32_t length)
 static void fuxi_ipa_data_poll(void (*receiver)(uint32_t, const uint8_t *, uint32_t, uint32_t))
 {
     if (!fuxi_ipa_dp.ready) return;
+    fuxi_ipa_tx_drain();
     /* Drain RX event ring */
     for (unsigned budget = 0; budget < 16u; ++budget) {
         const uint32_t ev_i = fuxi_ipa_dp.rx_ev_cons & (FUXI_IPA_RING_COUNT - 1u);
@@ -635,12 +655,14 @@ static void fuxi_ipa_data_poll(void (*receiver)(uint32_t, const uint8_t *, uint3
                 }
                 off += plen;
             }
-            /* Re-arm RX TRE */
-            fuxi_ipa_dp.rx_tre[tre_idx].addr = fuxi_ipa_dp.rx_bufs_pa + (uint64_t)tre_idx * FUXI_IPA_BUF_BYTES;
-            fuxi_ipa_dp.rx_tre[tre_idx].len_opcode = FUXI_IPA_BUF_BYTES;
-            fuxi_ipa_dp.rx_tre[tre_idx].flags = (1u << 9) | (2u << 16);
-            fuxi_dp_dcache_clean(&fuxi_ipa_dp.rx_tre[tre_idx], sizeof(struct fuxi_gsi_tre));
-            fuxi_ipa_dp.rx_prod = (tre_idx + 1u) & (FUXI_IPA_RING_COUNT - 1u);
+            /* Re-arm next free RX TRE slot monotonically (keeps 15 active buffers in 16-slot ring) */
+            const uint32_t slot = fuxi_ipa_dp.rx_prod & (FUXI_IPA_RING_COUNT - 1u);
+            fuxi_ipa_dp.rx_tre[slot].addr = fuxi_ipa_dp.rx_bufs_pa + (uint64_t)slot * FUXI_IPA_BUF_BYTES;
+            fuxi_ipa_dp.rx_tre[slot].len_opcode = FUXI_IPA_BUF_BYTES;
+            fuxi_ipa_dp.rx_tre[slot].reserved = 0;
+            fuxi_ipa_dp.rx_tre[slot].flags = (1u << 9) | (2u << 16);
+            fuxi_dp_dcache_clean(&fuxi_ipa_dp.rx_tre[slot], sizeof(struct fuxi_gsi_tre));
+            fuxi_ipa_dp.rx_prod = (slot + 1u) & (FUXI_IPA_RING_COUNT - 1u);
             const uint64_t rx_db = fuxi_ipa_dp.rx_tre_pa + (uint64_t)fuxi_ipa_dp.rx_prod * 16u;
             fuxi_dp_wr(fuxi_ipa_dp.gsi_reg, FUXI_GSI_CH_DOORBELL_0(FUXI_IPA_V55_RX_CH), (uint32_t)rx_db);
         }
