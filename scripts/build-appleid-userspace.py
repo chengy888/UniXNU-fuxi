@@ -169,8 +169,6 @@ def main():
             'Label': 'org.unixnu.fuxi.fpengine',
             'ProgramArguments': [
                 '/usr/libexec/fuxi-fpengine',
-                '--lib-dir', '/private/var/ngpu/fp-engines',
-                '--adi-dir', '/private/var/db/fuxi-adi',
             ],
             'RunAtLoad': True,
             'KeepAlive': True,
@@ -203,9 +201,7 @@ def main():
         sapd_ent = out / 'sapd-entitlements.plist'
         sapd_ent.write_bytes(plistlib.dumps({
             'com.apple.private.security.no-container': True,
-            'dynamic-codesigning': True,
-            'com.apple.security.cs.allow-jit': True,
-            'com.apple.security.cs.allow-unsigned-executable-memory': True,
+            'get-task-allow': True,
         }))
         subprocess.run([
             'codesign', '--force', '--sign', '-', '--pagesize', '4096',
@@ -217,6 +213,23 @@ def main():
         cdhashes['sapd'] = cdhash_of(sapd_dst)
         directories['wifi-bin'] = 'bin'
         files['bin/sapd'] = hashlib.sha256(sapd_dst.read_bytes()).hexdigest()
+
+        daemons_dir = out / 'daemons'
+        daemons_dir.mkdir(parents=True, exist_ok=True)
+        sapd_job = {
+            'Label': 'org.unixnu.fuxi.sapd',
+            'ProgramArguments': ['/usr/libexec/sapd'],
+            'EnvironmentVariables': {'HOME': '/private/var/ngpu/sapd-home'},
+            'RunAtLoad': True,
+            'KeepAlive': True,
+            'ProcessType': 'Adaptive',
+            'ThrottleInterval': 5,
+            'UserName': 'root',
+        }
+        sapd_job_path = daemons_dir / 'org.unixnu.fuxi.sapd.plist'
+        sapd_job_path.write_bytes(plistlib.dumps(sapd_job))
+        directories['daemons'] = 'daemons'
+        files['daemons/org.unixnu.fuxi.sapd.plist'] = hashlib.sha256(sapd_job_path.read_bytes()).hexdigest()
     if args.sapd_home_dir is not None:
         sh_src = args.sapd_home_dir.expanduser().resolve()
         if not sh_src.is_dir():

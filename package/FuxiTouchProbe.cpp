@@ -452,6 +452,7 @@ static bool drain(Session &s) {
 // Real touches are not read while it runs. [fuxi-tsim] lines say when it starts and ends and how many swipes it made.
 static unsigned gSimStartS;
 static bool gSimApps;
+static bool gSimStore;   // claude 12-13: fuxi-tsim >= 2000: unlock, open App Store once and leave it open
 // claude 12-11: per-tap samples of SpringBoard/backboardd and the GPU while an app opens (BootProcessProbe.c fuxi_tsim_probe).
 extern "C" {
 struct fuxi_tsim_proc { uint64_t main_cpu, proc_cpu; uint32_t main_state, running; int32_t main_trap; int pid; };
@@ -516,7 +517,7 @@ static bool simTick(Session &s) {
     static bool down;
     if (state == 2) return false;
     if (state == 0) {state = 1; printf("[fuxi-tsim] start at %u s: 2 unlock swipes, then %s for 90 s\n", gSimStartS,
-                                       gSimApps ? "dock app open/close" : "page swipes");}
+                                       gSimStore ? "App Store tap" : gSimApps ? "dock app open/close" : "page swipes");}
     fts_point pt = {};
     bool touch = false;
     if (ms >= (gSimApps ? 150000u : 90000u)) {   // 12-12: app mode 150 s
@@ -528,6 +529,12 @@ static bool simTick(Session &s) {
     if (ms < 2000) {   // unlock: bottom edge up to mid screen in 250 ms, at 0 and at 1 s
         const unsigned t = ms % 1000;
         if (t < 250) {touch = true; pt.x = 5400; pt.y = 23800 - (int)(t * 11000 / 250);}
+    } else if (gSimStore) {
+        // claude 12-13 (user: test App Store alone): home page 1, grid row 3 column 2 (App Store) at 3 s, 80 ms tap; then nothing,
+        // the store stays open so the USB screenshot and the AMS / FairPlay log show whether it loads.
+        if (ms >= 3000 && ms < 3080) {touch = true; pt.x = 4150; pt.y = 14130;}
+        static bool said;
+        if (ms >= 3080 && !said) {said = true; printf("[fuxi-tsim] App Store tapped at %u s\n", gSimStartS + 3);}
     } else if (gSimApps) {
         // claude 12-09, app mode (fuxi-tsim=1000+<s>): tap a dock icon (slots 2 and 3 in turn, 80 ms), at 1400 ms swipe up from the
         // bottom edge to close it (250 ms), then wait a gap before the next tap: 350 ms and 1500 ms in turn, so a quick
@@ -659,7 +666,8 @@ static void touchThread(void *, wait_result_t) {
         uint32_t seen = gTouchIrqEvents;
         unsigned tick = 0;
         PE_parse_boot_argn("fuxi-tsim", &gSimStartS, sizeof gSimStartS);
-        if (gSimStartS >= 1000) {gSimApps = true; gSimStartS -= 1000;}
+        if (gSimStartS >= 2000) {gSimStore = true; gSimStartS -= 2000;}
+        else if (gSimStartS >= 1000) {gSimApps = true; gSimStartS -= 1000;}
         gSimBaseAbs = mach_absolute_time();
         for (;;) {
             native_touch_loop_step = 1;
