@@ -2097,7 +2097,7 @@ extern "C" char native_cpufreq_row[120] __attribute__((weak));
 extern "C" void sheng_cpufreq_poll(void) __attribute__((weak));
 extern "C" volatile uint32_t native_legacy_direct[] __attribute__((weak));
 extern "C" volatile uint32_t native_legacy_swapstat[] __attribute__((weak));
-extern "C" volatile uint32_t native_legacy_anim[] __attribute__((weak));
+// native_legacy_anim (Kerfand r307 GopFramebuffer counter) does not exist in our upstream: the [fuxi-anim] line is left out.
 void fuxiStatThread(void *, wait_result_t) {
     host_cpu_load_info_data_t prev = {};
     mach_msg_type_number_t n = HOST_CPU_LOAD_INFO_COUNT;
@@ -2116,12 +2116,6 @@ void fuxiStatThread(void *, wait_result_t) {
                    "refused latch %u inflight %u notready %u nohead %u | copy %u evict %u map %u\n",
                    s[0] - ps[0], d[0] - pd[0], s[10] - ps[10], (d[5] - pd[5]) / fl, d[4], d[9] - pd[9], (d[10] - pd[10]) / fw,
                    d[13] - pd[13], s[5] - ps[5], s[2] - ps[2], s[3] - ps[3], s[4] - ps[4], d[7] - pd[7], d[6] - pd[6], d[1] - pd[1]);
-            if (&native_legacy_anim[0]) {   // fuxi r307: frame rate inside animations (flips within 50 ms of the previous one)
-                static uint32_t pa[4];
-                const uint32_t a0 = native_legacy_anim[0], a1 = native_legacy_anim[1], a2 = native_legacy_anim[2], a3 = native_legacy_anim[3];
-                if (a0 != pa[0]) printf("[fuxi-anim] %u fps over %u frames (late %u long %u)\n", a1 - pa[1] ? (uint32_t)((uint64_t)(a0 - pa[0]) * 1000000 / (a1 - pa[1])) : 0, a0 - pa[0], a2 - pa[2], a3 - pa[3]);
-                pa[0] = a0; pa[1] = a1; pa[2] = a2; pa[3] = a3;
-            }
             native_legacy_direct[4] = 0;
             for (int k = 0; k < 14; ++k) pd[k] = d[k];
             for (int k = 0; k < 16; ++k) ps[k] = s[k];
