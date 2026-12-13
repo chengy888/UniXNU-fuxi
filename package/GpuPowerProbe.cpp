@@ -1411,6 +1411,9 @@ void publishMetal() {
     // the original profiles name no class of this driver, and any Metal client (the wallpaper's poster extensions, widgets, icons) runs the plugin.
     accelerator->setProperty("NativeSandboxGrantProcess", "*");
     accelerator->setProperty("MetalPluginClassName", "NativeAdrenoMetalDevice");
+    // Kerfand r215: OpenGL ES (libGFXShared) finds its renderer through these keys; iOS 27's GLES runs on Metal.
+    accelerator->setProperty("IOGLESMetalBundleName", "AppleMetalGLRenderer");
+    accelerator->setProperty("IOGLESDefaultUseMetal", kOSBooleanTrue);
     gMetalStage = 4; native_gpu_metal_stage = 4;
     IOService *attachParent = native_adreno_published_service ? native_adreno_published_service() : nullptr;
     if (!attachParent) attachParent = IOService::getPlatform();
@@ -1939,7 +1942,7 @@ void gpuDcvsThread(void *, wait_result_t) {
     uint32_t seen = 0, seenBusy = 0, seenFaint = 0, seenRing = 0, longestUs = 0, longestMHz = 0;
     uint64_t boostAbs = 0, touchEnd = 0, wakeEnd = 0, wakeAbs = 0;
     // 12-10: 600 ms as upstream Mrioosts 1ace767 and Kerfand 3d1edfe; app opened 1.5 s after a close: 69-71 -> 77-83 frames in 1.3 s (2 runs each)
-    nanoseconds_to_absolutetime((uint64_t)bootArg("gpu-dcvs-boost-ms", 600) * 1000000, &boostAbs);
+    nanoseconds_to_absolutetime((uint64_t)bootArg("gpu-dcvs-boost-ms", 1000) * 1000000, &boostAbs);
     nanoseconds_to_absolutetime(50000000ull, &wakeAbs);
     auto touchCount = [&]() -> uint32_t {
         return (&native_hid_input_events ? native_hid_input_events[6] : 0) + (&native_touch_seq ? native_touch_seq : 0);

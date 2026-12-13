@@ -28,3 +28,4 @@ fuxi-appleid-compat-inject.patch
 fuxi-adhoc-appbundles.patch
 fuxi-madvise-free-gate.patch
 fuxi-perf-strip-dev-overhead.patch
+fuxi-interrupt-masked-off.patch
