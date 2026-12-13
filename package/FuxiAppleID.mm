@@ -1437,7 +1437,8 @@ __attribute__((constructor)) static void fuxi_appleid_init(void) {
         fuxi_install_akd_aps_hook();
     } else if (!strcmp(prog, "accountsd") || !strcmp(prog, "appstored") ||
                !strcmp(prog, "itunesstored") || !strcmp(prog, "amsaccountsd") ||
-               !strcmp(prog, "amsengagementd") || !strcmp(prog, "AppStore")) {
+               !strcmp(prog, "amsengagementd") || !strcmp(prog, "storekitd") ||
+               !strcmp(prog, "jetpackassetd") || !strcmp(prog, "AppStore")) {
         void *h = dlopen("/usr/lib/libRedwoodStore.dylib", RTLD_NOW);
         const char *rw_err = h ? "ok" : (dlerror() ?: "?");
         os_log(gLog, "FuxiAppleID: %{public}s dlopen(libRedwoodStore.dylib) -> %p err=%{public}s", prog, h, rw_err);

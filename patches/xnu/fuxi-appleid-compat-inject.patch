@@ -51,9 +51,9 @@ index 2467b24..a7f393b 100644
 +							imgp->ip_fuxi_compat = "/usr/lib/libFuxiAppleID.dylib";
 +						}
 +					}
-+					if (imgp->ip_fuxi_compat == NULL) {   /* abm-helper (baseband) and amsengagementd (App Store AMS/Mescal) */
++					if (imgp->ip_fuxi_compat == NULL) {   /* abm-helper (baseband) and amsengagementd/storekitd/jetpackassetd (App Store) */
 +						size_t nlen = strlen(fpath);
-+						if ((nlen > 11 && strcmp(fpath + nlen - 11, "/abm-helper") == 0) || (nlen > 15 && strcmp(fpath + nlen - 15, "/amsengagementd") == 0)) {
++						if ((nlen > 11 && strcmp(fpath + nlen - 11, "/abm-helper") == 0) || (nlen > 15 && strcmp(fpath + nlen - 15, "/amsengagementd") == 0) || (nlen > 10 && strcmp(fpath + nlen - 10, "/storekitd") == 0) || (nlen > 14 && strcmp(fpath + nlen - 14, "/jetpackassetd") == 0)) {
 +							imgp->ip_fuxi_compat = "/usr/lib/libFuxiAppleID.dylib";
 +						}
 +					}

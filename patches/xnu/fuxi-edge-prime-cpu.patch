@@ -508,7 +508,7 @@ diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
 index b2aae03..38c42f2 100644
 --- a/osfmk/kern/sched_prim.c
 +++ b/osfmk/kern/sched_prim.c
-@@ -166,6 +166,347 @@ TUNABLE_DEV_WRITEABLE(int, safe_fixed_multiplier, "safe_fixed_multiplier", SAFE_
+@@ -166,6 +166,345 @@ TUNABLE_DEV_WRITEABLE(int, safe_fixed_multiplier, "safe_fixed_multiplier", SAFE_
  
  #define         MAX_POLL_QUANTA                 2
  TUNABLE(int, max_poll_quanta, "poll", MAX_POLL_QUANTA);
@@ -517,8 +517,6 @@ index b2aae03..38c42f2 100644
 +TUNABLE(int, sheng_edge_ep_bg_keep, "edge-ep-bg-keep", 1);
 +TUNABLE(int, sheng_edge_gold_spill_e, "edge-gold-spill-e", 1);
 +TUNABLE(int, fuxi_sb_prime, "sb-prime", 0);
-+extern void *get_bsdtask_info(task_t task);
-+extern const char *proc_best_name(void *p);
 +
 +/* Per-CPU atomic running role published by each CPU itself in processor_state_update_{from_thread,idle}():
 + * 0 = other/idle, 1 = BASEPRI_FOREGROUND, 2 = THREAD_GROUP_FLAGS_CRITICAL, 3 = active GPU render thread.
