@@ -596,6 +596,12 @@ static void fuxi_ipa_data_setup(void)
         }
         fuxi_dp_wr(r, FUXI_IPA_ENDP_SEQ(FUXI_IPA_V55_TX_EP), 0x04u); /* IPA_SEQ_2_PASS_SKIP_LAST_UC = 0x04 (ipa_reg.h) */
         fuxi_dp_wr(r, FUXI_IPA_ENDP_STATUS(FUXI_IPA_V55_TX_EP), 1u | (21u << 1)); /* STATUS_EN + MODEM_AP_RX ep 21 */
+        {   /* 12-13 (Gemini): fuxi-ipa-txstatus=0 stops the status packets toward the modem, for one A/B run */
+            uint32_t txs = 1u;
+            PE_parse_boot_argn("fuxi-ipa-txstatus", &txs, sizeof txs);
+            if (!txs) fuxi_dp_wr(r, FUXI_IPA_ENDP_STATUS(FUXI_IPA_V55_TX_EP), 0u);
+            printf("FUXI_MODEM: ipa-data tx ep status %#x\n", fuxi_dp_rd(r, FUXI_IPA_ENDP_STATUS(FUXI_IPA_V55_TX_EP)));
+        }
 
         /* RX ep 23: DST_DL=1, QMAP 4B hdr (meta_off=1, pkt_size_off=2, metadata_mask=be32(0x00ff0000)) */
         fuxi_dp_wr(r, FUXI_IPA_ENDP_RSRC_GRP(FUXI_IPA_V55_RX_EP), 1u);
@@ -770,6 +776,18 @@ static void fuxi_ipa_data_poll(void (*receiver)(uint32_t, const uint8_t *, uint3
    and the first TX/RX event slots in memory, so a TX the hardware never consumed shows apart from an RX that never came. */
 static void fuxi_ipa_data_report(unsigned second)
 {
+    /* 12-13 (Gemini): what the IPA's own microcontroller and interrupt status say when the uplink stops
+       (ipa_uc.c struct ipa_uc_mem_area at UC_SHARED 0x1000; IPA_IRQ_STTS 0xc008, IPA_IRQ_UC 0xc01c). */
+    if (fuxi_ipa_dp.ready) {
+        static vm_offset_t sram;
+        if (!sram) sram = ml_io_map(0x03f50000ull, 0x5000u);
+        if (sram)
+            printf("FUXI_MODEM: ipa-uc %u s: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x irq %08x uc %08x\n", second,
+                   fuxi_dp_rd(sram, 0x1000u), fuxi_dp_rd(sram, 0x1004u), fuxi_dp_rd(sram, 0x1008u), fuxi_dp_rd(sram, 0x100cu),
+                   fuxi_dp_rd(sram, 0x1010u), fuxi_dp_rd(sram, 0x1014u), fuxi_dp_rd(sram, 0x1018u), fuxi_dp_rd(sram, 0x101cu),
+                   fuxi_dp_rd(sram, 0x1020u), fuxi_dp_rd(sram, 0x1024u),
+                   fuxi_dp_rd(fuxi_ipa_dp.ipa_reg, 0xc008u), fuxi_dp_rd(fuxi_ipa_dp.ipa_reg, 0xc01cu));
+    }
     if (!fuxi_ipa_dp.ready || second % 10u) return;
     const vm_offset_t g = fuxi_ipa_dp.gsi_reg;
     const uint32_t tch = FUXI_IPA_V55_TX_CH, rch = FUXI_IPA_V55_RX_CH;
