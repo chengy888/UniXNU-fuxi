@@ -5,7 +5,7 @@
 // tap but the open animation settling only after ~1100 ms (an iPhone settles in ~500 ms). SpringBoard drives app open
 // and close, the switcher and folders with SBFFluidBehaviorSettings (24A446: -response, -settlingDuration,
 // -frameRateRange, -preferredFrameRateRange; SpringBoardFoundation) and SBFAnimationSettings (-duration). This scales
-// the times by fuxi-fluid-pct (default 60 %, 100 keeps iOS's values) and asks 120 Hz for every such animation.
+// the times by fuxi-fluid-pct (default 100 % = iOS's own timing since 12-13: the user finds faster app-open animations uncomfortable) and asks 120 Hz for every such animation.
 //
 // Switch: fuxi-fluid-pct=N (30..100) in the boot arguments; fuxi-fluid-pct=100 turns the time scaling off.
 // fuxi-fluid-rate=1 adds the 120 Hz frame-rate getters (off by default: they crashed SpringBoard in mix9fl).
@@ -18,7 +18,7 @@
 #include <sys/sysctl.h>
 
 namespace fuxi_fluid {
-static double scale = 0.6;
+static double scale = 1.0;
 static IMP origResponse, origSettling, origDuration;
 static double response(id self, SEL sel) { return ((double (*)(id, SEL))origResponse)(self, sel) * scale; }
 static double settling(id self, SEL sel) { return ((double (*)(id, SEL))origSettling)(self, sel) * scale; }
@@ -81,6 +81,7 @@ __attribute__((constructor)) static void fuxiFluidSpeed() {
         }
     }
     fuxi_fluid::wantRate = strstr(args, "fuxi-fluid-rate=1") != nullptr;
+    if (fuxi_fluid::scale == 1.0 && !fuxi_fluid::wantRate) return;   // nothing to change: leave SpringBoard untouched
     if (fuxi_fluid::hook()) return;
     _dyld_register_func_for_add_image(fuxi_fluid::added);
 }
