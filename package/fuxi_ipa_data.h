@@ -776,6 +776,14 @@ static void fuxi_ipa_data_poll(void (*receiver)(uint32_t, const uint8_t *, uint3
    and the first TX/RX event slots in memory, so a TX the hardware never consumed shows apart from an RX that never came. */
 static void fuxi_ipa_data_report(unsigned second)
 {
+    /* 12-13 (Claude): channel and event ring states every 10 s, so a stalled downlink shows whether GSI ch 1 stopped. */
+    if (fuxi_ipa_dp.ready) {
+        const vm_offset_t g = fuxi_ipa_dp.gsi_reg;
+        printf("FUXI_MODEM: ipa-gsi %u s: ch1 %#x ch11 %#x ev1 %#x ev0 %#x err %#x rx_prod %u rx_ev_cons %u\n", second,
+               fuxi_dp_rd(g, FUXI_GSI_CH_CNTXT_0(1)), fuxi_dp_rd(g, FUXI_GSI_CH_CNTXT_0(11)),
+               fuxi_dp_rd(g, FUXI_GSI_EV_CNTXT_0(1)), fuxi_dp_rd(g, FUXI_GSI_EV_CNTXT_0(0)),
+               fuxi_dp_rd(g, FUXI_GSI_ERROR_LOG), fuxi_ipa_dp.rx_prod, fuxi_ipa_dp.rx_ev_cons);
+    }
     /* 12-13 (Gemini): what the IPA's own microcontroller and interrupt status say when the uplink stops
        (ipa_uc.c struct ipa_uc_mem_area at UC_SHARED 0x1000; IPA_IRQ_STTS 0xc008, IPA_IRQ_UC 0xc01c). */
     if (fuxi_ipa_dp.ready) {
