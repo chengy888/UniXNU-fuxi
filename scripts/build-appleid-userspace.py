@@ -175,6 +175,8 @@ def main():
             'ThrottleInterval': 5,
             'UserName': 'root',
         }
+        if os.environ.get('FUXI_SAPD_PLIST'):  # round202 also sets this on the fpengine job
+            job['ProcessType'] = 'Adaptive'
         job_path = daemons_dir / 'org.unixnu.fuxi.fpengine.plist'
         job_path.write_bytes(plistlib.dumps(job))
         directories['daemons'] = 'daemons'
@@ -203,12 +205,14 @@ def main():
             'com.apple.private.security.no-container': True,
             'get-task-allow': True,
         }))
-        subprocess.run([
-            'codesign', '--force', '--sign', '-', '--pagesize', '4096',
-            '--identifier', 'org.unixnu.fuxi.sapd',
-            '--entitlements', str(sapd_ent),
-            str(sapd_dst),
-        ], check=True)
+        # 12-13 (Claude): with FUXI_SAPD_PLIST the prebuilt sapd keeps its own signature, byte for byte as in round202.
+        if not os.environ.get('FUXI_SAPD_PLIST'):
+            subprocess.run([
+                'codesign', '--force', '--sign', '-', '--pagesize', '4096',
+                '--identifier', 'org.unixnu.fuxi.sapd',
+                '--entitlements', str(sapd_ent),
+                str(sapd_dst),
+            ], check=True)
         subprocess.run(['codesign', '--verify', '--strict', str(sapd_dst)], check=True)
         cdhashes['sapd'] = cdhash_of(sapd_dst)
         directories['wifi-bin'] = 'bin'
