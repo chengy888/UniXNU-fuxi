@@ -570,6 +570,15 @@ static void fuxi_ipa_data_setup(void)
         fuxi_dp_wr(r, FUXI_IPA_ENDP_HDR_MMASK(FUXI_IPA_V55_RX_EP), 0x0000ff00u); /* cpu_to_be32(0x00ff0000) */
         fuxi_dp_wr(r, FUXI_IPA_ENDP_AGGR(FUXI_IPA_V55_RX_EP), 0u);
         fuxi_dp_wr(r, FUXI_IPA_ENDP_STATUS(FUXI_IPA_V55_RX_EP), 0u);
+        if (FUXI_IPA_V55_RX_EP == 24u) {
+            /* 12-13 (Gemini): ep 23 is COAL_CONS in the downstream map and no channel is started for it; drop at once
+               there as on ep 16, so nothing sent to it can back the IPA up. */
+            fuxi_dp_wr(r, FUXI_IPA_ENDP_HOLB_EN(23u), 0u);
+            fuxi_dp_wr(r, FUXI_IPA_ENDP_HOLB_TIMER(23u), 0u);
+            fuxi_dp_wr(r, FUXI_IPA_ENDP_HOLB_EN(23u), 1u);
+            printf("FUXI_MODEM: ipa-data ep 23 holb drop (en %#x timer %#x)\n",
+                   fuxi_dp_rd(r, FUXI_IPA_ENDP_HOLB_EN(23u)), fuxi_dp_rd(r, FUXI_IPA_ENDP_HOLB_TIMER(23u)));
+        }
         __asm__ volatile("dsb sy" ::: "memory");
     }
 
