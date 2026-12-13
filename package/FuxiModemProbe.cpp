@@ -808,6 +808,42 @@ bool allocDiagnosticMeta(Image &image, uint64_t bytes)
    port's equivalent of that coherence is the cleanToPoc the caller does. The uncacheable mapping
    (kIOMapInhibitCache, which becomes MAP_MEM_IO and VM_WIMG_IO) was tried on the device on
    2026-11-20 and the modem's thread never got past the allocation, so it is not used. */
+/* 12-12: DMA memory for the IPA data rings (fuxi_ipa_data.h). IOMallocContiguous fails on this port (data1:
+   IOMallocContiguous(266240) failed), so this is the allocation allocSecurePage below already makes, kept below 4 GiB
+   because ipaSmmuBypass puts the IPA's streams in pass-through for 0x80000000..0xffffffff only. The descriptor is
+   kept for the life of the kernel: the rings are never torn down. */
+extern "C" void *fuxi_ipa_dma_alloc(size_t bytes, uint64_t *phys)
+{
+    /* data2: 260 KiB contiguous below 4 GiB failed with no address at all, so the size is smaller now (68 KiB) and
+       each try says why it failed: first below 4 GiB, then anywhere (the bypass bank is SCTLR=0, SmmuBypass.h: every PA the SMMU width allows passes, not only the 0x80000000 range given to smmu_plan_bypass, which is only a width check). */
+    static const uint64_t masks[] = {0x00000000fffff000ull, 0xfffffffffffff000ull};
+    for (unsigned i = 0; i < 2; ++i) {
+        IOBufferMemoryDescriptor *buffer = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, static_cast<IOOptionBits>(kIODirectionInOut) |
+                             static_cast<IOOptionBits>(kIOMemoryPhysicallyContiguous),
+            bytes, masks[i]);
+        if (!buffer) {printf("FUXI_MODEM: ipa-data dma try %u: no buffer (%zu B)\n", i, bytes); continue;}
+        const IOReturn prep = buffer->prepare();
+        if (prep != kIOReturnSuccess) {
+            printf("FUXI_MODEM: ipa-data dma try %u: prepare %#x\n", i, prep);
+            buffer->release();
+            continue;
+        }
+        IOByteCount contiguous = 0;
+        const uint64_t pa = buffer->getPhysicalSegment(0, &contiguous, kIOMemoryMapperNone);
+        void *va = buffer->getBytesNoCopy();
+        printf("FUXI_MODEM: ipa-data dma try %u: pa %#llx contiguous %llu va %p\n", i, (unsigned long long)pa,
+               (unsigned long long)contiguous, va);
+        if (va && pa && contiguous >= bytes && pa + bytes <= (1ull << 40)) {   /* bank is SCTLR=0 pass-through: any 40-bit PA */
+            *phys = pa;
+            return va;
+        }
+        buffer->complete();
+        buffer->release();
+    }
+    return nullptr;
+}
+
 IOBufferMemoryDescriptor *allocSecurePage()
 {
     IOBufferMemoryDescriptor *buffer = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(

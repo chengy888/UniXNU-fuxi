@@ -141,6 +141,19 @@ text_fixups = [
   # Claude 12-11 (Gemini 12:05 plan, step 1): capabilities::abs::shouldBlockResets() in libTelephonyCapabilities (24A446 VA 0x1cd3b2448,
   # file offset 0x4fb2448 in subcache .19) returns 1 (mov w0,#1; ret), so kCarrierBundleChange and Crash Recovery resets are blocked (test only).
   "dyld_shared_cache_arm64e.19,4fb2448,28f60cf008411f91,20008052c0035fd6",
+  # Claude 12-12: CommCenter (24A446) handleiRatChanged drops the kDataContextBB data iRat event when the baseband is not online yet
+  # (13.9 s, ours comes online at 14.7 s) and never re-sends it, so every activateConnection says "context is not assigned".
+  # The branch into the online check (0x10008e1dc cbz w8) becomes a nop: the event is always handled.
+  "CommCenter,8e1dc,68040034,1f2003d5",
+  # Claude 12-12 23:30: triggeriRatChangeEvent (transport manager override, 0x100c8c5a0) only re-sends an appType whose
+  # transport changed (b.eq at 0x100c8c63c skips equal +0x38/+0x3c), so a lost kiRatTypeData event is never re-sent (cc1: only VoLTE).
+  # The b.eq becomes a nop: the override re-sends every appType, data included, once the baseband is online.
+  "CommCenter,c8c63c,20040054,1f2003d5",
+  # Claude 12-13: the two Internet PDP postponement guards (hakios Q2 20-byte signature, same gate as upstream coachz_cellular_compat.py
+  # on 21H461): if the activation model is not activated and requiresPostponement() (vtable +0x1d8) is true they set *reason=-2 and
+  # block the Internet context. Without an Apple postponement ticket that is always the case, so the cbz becomes b +0x10 (never block).
+  "CommCenter,93504,80000034,04000014",
+  "CommCenter,96390,80000034,04000014",
 ]
 kernel_args = [
   "debug=0x14e",

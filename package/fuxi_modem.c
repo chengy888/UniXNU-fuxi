@@ -31,6 +31,7 @@
 #include "fuxi_rmtfs.h"
 #include "fuxi_tftp.h"
 #include "fuxi_ipa.h"
+#include "fuxi_ipa_data.h"
 #include "coachz_ipa_qmi.h"
 
 #include "ModemGlink.h"
@@ -443,7 +444,10 @@ static void fuxi_qrtr_data(void *context, uint32_t dst_port, uint32_t src_node, 
                     link->ipa_peer_node = src_node;
                     link->ipa_peer_port = src_port;
                     if (message == CI_INDICATION_REGISTER) ci_on_indication_register_answered(&link->ipa_hs);
-                    else if (message == CI_DRIVER_INIT_COMPLETE) ci_on_driver_init_complete_answered(&link->ipa_hs);
+                    else if (message == CI_DRIVER_INIT_COMPLETE) {
+                        ci_on_driver_init_complete_answered(&link->ipa_hs);
+                        fuxi_ipa_data_start();   /* data4: mainline ipa_modem_start runs after 0x35 */
+                    }
                     fuxi_ipa_try_complete(link);
                 }
             }
@@ -851,6 +855,8 @@ static int fuxi_announce_ipa_host(fuxi_modem_link *link, uint32_t node)
     return 0;
 }
 
+static void (*fuxi_data_receiver)(uint32_t mux, const uint8_t *ip, uint32_t length, uint32_t ip_version);
+
 void fuxi_modem_poll(void)
 {
     fuxi_modem_link *link = &fuxi_link;
@@ -859,6 +865,7 @@ void fuxi_modem_poll(void)
     /* The IPA's windows, mapped once the link is up: the addresses are the device tree's, and mapping them is the
        step that has to come before the handshake's INIT_DRIVER can carry anything real. */
     if (link->ready && !link->ipa.mapped) fuxi_ipa_map(&link->ipa);
+    if (fuxi_ipa_dp.ready) fuxi_ipa_data_poll(fuxi_data_receiver);
     /* The packet the link could not take when it had no room for it. */
     if (link->tx_hold_valid && link->channel) {
         /* Offered ten times a second and not on every poll: the poll runs on the order of hundreds of thousands of
@@ -946,6 +953,7 @@ tx_hold_done:;
         }
         if (fuxi_ipa_hs_wanted() && link->ipa_modem_seen && !link->ipa_init_sent) {
             if (!link->ipa_hs_inited) { ci_setup(&link->ipa_hs); link->ipa_hs_inited = 1; }
+            fuxi_ipa_data_setup();   /* data4: endpoints + GSI allocate before 0x21, as mainline gsi_setup/ipa_endpoint_setup */
             uint8_t req[224];
             const size_t n = ci_init_driver_req_v55(req, sizeof req, ++link->ipa_txn, 0u, 0);
             if (n && !qrtr_send_data(&link->qrtr, FUXI_IPA_CLIENT_PORT, link->ipa_modem_node, link->ipa_modem_port, req, (uint32_t)n)) {
@@ -1369,14 +1377,13 @@ void fuxi_modem_report(unsigned second)
            link->tftp.writes, link->tftp.missing, link->tftp.sends_failed);
     printf("FUXI modem: %u s: the ipa host was announced %u times and asked %u\n", second,
            link->ipa_host_announces, link->ipa_host_requests);
+    fuxi_ipa_data_report(second);
     if (link->last_error[0]) printf("FUXI modem: last error: %s\n", link->last_error);
 }
 
 /* The data path. The bridge's PDP layer hands packets here; the fuxi's has no IPA behind it yet, so nothing goes
    out and every attempt says so rather than dropping the packet silently. The control plane (SIM status, signal
    information) does not use this path: it rides the QRTR control channel, which is up. */
-static void (*fuxi_data_receiver)(uint32_t mux, const uint8_t *ip, uint32_t length, uint32_t ip_version);
-
 void coachz_modem_data_receiver(void (*receiver)(uint32_t mux, const uint8_t *ip, uint32_t length, uint32_t ip_version))
 {
     fuxi_data_receiver = receiver;
@@ -1384,6 +1391,7 @@ void coachz_modem_data_receiver(void (*receiver)(uint32_t mux, const uint8_t *ip
 
 int coachz_modem_data_send(uint32_t mux, const uint8_t *ip, uint32_t length)
 {
+    if (fuxi_ipa_dp.ready) return fuxi_ipa_data_send(mux, ip, length);
     (void)mux; (void)ip; (void)length;
     return ENETDOWN;
 }
