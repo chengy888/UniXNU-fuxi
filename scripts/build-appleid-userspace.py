@@ -213,23 +213,6 @@ def main():
         cdhashes['sapd'] = cdhash_of(sapd_dst)
         directories['wifi-bin'] = 'bin'
         files['bin/sapd'] = hashlib.sha256(sapd_dst.read_bytes()).hexdigest()
-
-        daemons_dir = out / 'daemons'
-        daemons_dir.mkdir(parents=True, exist_ok=True)
-        sapd_job = {
-            'Label': 'org.unixnu.fuxi.sapd',
-            'ProgramArguments': ['/usr/libexec/sapd'],
-            'EnvironmentVariables': {'HOME': '/private/var/ngpu/sapd-home'},
-            'RunAtLoad': True,
-            'KeepAlive': True,
-            'ProcessType': 'Adaptive',
-            'ThrottleInterval': 5,
-            'UserName': 'root',
-        }
-        sapd_job_path = daemons_dir / 'org.unixnu.fuxi.sapd.plist'
-        sapd_job_path.write_bytes(plistlib.dumps(sapd_job))
-        directories['daemons'] = 'daemons'
-        files['daemons/org.unixnu.fuxi.sapd.plist'] = hashlib.sha256(sapd_job_path.read_bytes()).hexdigest()
     if args.sapd_home_dir is not None:
         sh_src = args.sapd_home_dir.expanduser().resolve()
         if not sh_src.is_dir():

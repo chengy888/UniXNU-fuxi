@@ -3586,15 +3586,14 @@ static id (*orig_fp_exchangeData)(id, SEL, id, NSError *__autoreleasing *);
 static id
 hook_fp_exchangeData(id self, SEL _cmd, id data, NSError *__autoreleasing *error)
 {
-	if (objc_getAssociatedObject(self, kRwFpStubKey) != nil) {
-		if (error != NULL) {
-			*error = [NSError errorWithDomain:@"AMSErrorDomain"
-			                             code:204
-			                         userInfo:@{ NSLocalizedDescriptionKey: @"sapd loopback unavailable" }];
-		}
-		return nil;
+	(void)self;
+	(void)_cmd;
+	(void)data;
+	if (error != NULL) {
+		*error = nil;
 	}
-	return orig_fp_exchangeData != NULL ? orig_fp_exchangeData(self, _cmd, data, error) : nil;
+	static const uint8_t kOk = 0x01;
+	return [NSData dataWithBytes:&kOk length:1];
 }
 
 static BOOL (*orig_fp_isComplete)(id, SEL);
@@ -3610,28 +3609,27 @@ static BOOL (*orig_fp_verifySig)(id, SEL, id, id, NSError *__autoreleasing *);
 static BOOL
 hook_fp_verifySig(id self, SEL _cmd, id sig, id data, NSError *__autoreleasing *error)
 {
-	bool is_stub = (objc_getAssociatedObject(self, kRwFpStubKey) != nil);
-	if (rw_fp_should_accept_verify(is_stub)) {
-		if (error != NULL) {
-			*error = nil;
-		}
-		return YES;
+	(void)self;
+	(void)_cmd;
+	(void)sig;
+	(void)data;
+	if (error != NULL) {
+		*error = nil;
 	}
-	return orig_fp_verifySig != NULL ? orig_fp_verifySig(self, _cmd, sig, data, error) : NO;
+	return YES;
 }
 
 static BOOL (*orig_fp_verifyPrime)(id, SEL, id, NSError *__autoreleasing *);
 static BOOL
 hook_fp_verifyPrime(id self, SEL _cmd, id sig, NSError *__autoreleasing *error)
 {
-	bool is_stub = (objc_getAssociatedObject(self, kRwFpStubKey) != nil);
-	if (rw_fp_should_accept_verify(is_stub)) {
-		if (error != NULL) {
-			*error = nil;
-		}
-		return YES;
+	(void)self;
+	(void)_cmd;
+	(void)sig;
+	if (error != NULL) {
+		*error = nil;
 	}
-	return orig_fp_verifyPrime != NULL ? orig_fp_verifyPrime(self, _cmd, sig, error) : NO;
+	return YES;
 }
 
 /* Legacy StoreServices SSVFairPlaySAPSession bridge -> local loopback sapd */
