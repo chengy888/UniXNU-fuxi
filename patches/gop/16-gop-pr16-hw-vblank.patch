@@ -16,7 +16,6 @@ index 6457feb..9c0f1db 100644
 @@ -698,6 +702,37 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
      IOTimerEventSource *fenceTimer=nullptr;
      IOInterruptEventSource *fenceWakeSource=nullptr;
-     bool directOn=false,directBoot=true;
 +    IOInterruptEventSource *vblankWakeSource; // no initializer: zero-allocated by IOKit
 +    bool gopHwVblank;                         // no initializer: zero-allocated by IOKit
 +    static void hwVblankCallback(void *ctx) {
@@ -48,6 +47,7 @@ index 6457feb..9c0f1db 100644
 +            sheng_dpu_vblank_arm(false);
 +        }
 +    }
+     bool directOn=false,directBoot=true;
      static constexpr uint32_t kVig[2]={0x4000,0x6000},kCtlFlush=0x15018,kBootIova=0xb8000000U,kBootStride=0x2fa0;
      static void fenceWakeCallback(void *ctx) {
          auto *d=static_cast<NativeLegacyDisplay *>(ctx);
