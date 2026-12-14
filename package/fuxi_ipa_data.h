@@ -719,16 +719,21 @@ static void fuxi_ipa_data_poll(void (*receiver)(uint32_t, const uint8_t *, uint3
     fuxi_ipa_tx_drain();
     /* Drain RX event ring */
     for (unsigned budget = 0; budget < 16u; ++budget) {
+        /* 12-14 Claude, ported from hakios gsi_pop_event_ex (GIT-LINCC/nx789j-hakios-ios26 hakios_ipa_v55.c) and Linux
+           gsi_channel_poll: the hardware's event write pointer (EV_CNTXT_4) says which events are new, and the CPU never writes
+           the event ring. The old loop zeroed each 16-byte event and wrote its 64-byte cache line back, which also wrote back
+           stale zeros over up to three neighbouring events the GSI had just put there; the loop then stopped on the zeroed slot
+           for ever (bb14: rx_ok frozen at 2325, RX channel RP == WP, event slot zero while the GSI had filled the ring). */
         const uint32_t ev_i = fuxi_ipa_dp.rx_ev_cons & (FUXI_IPA_RING_COUNT - 1u);
+        const uint32_t hw_wp = fuxi_dp_rd(fuxi_ipa_dp.gsi_reg, FUXI_GSI_EV_CNTXT_4(FUXI_IPA_V55_RX_EV));
+        const uint32_t ev_base = (uint32_t)fuxi_ipa_dp.rx_ev_pa;
+        if (hw_wp < ev_base || hw_wp >= ev_base + FUXI_IPA_RING_COUNT * 16u || ((hw_wp - ev_base) & 15u)) break;
+        if (ev_i == (hw_wp - ev_base) / 16u) break;
         struct fuxi_gsi_event *ev = &fuxi_ipa_dp.rx_ev[ev_i];
-        fuxi_dp_dcache_clean(ev, sizeof *ev);
-        if (!ev->xfer_ptr || !ev->len) break;
+        fuxi_dp_dcache_clean(ev, sizeof *ev);   /* dc civac on a line the CPU never dirties: invalidate only */
 
         const uint32_t tre_idx = (uint32_t)((ev->xfer_ptr - fuxi_ipa_dp.rx_tre_pa) / 16u);
         const uint32_t total_len = ev->len;
-        ev->xfer_ptr = 0;
-        ev->len = 0;
-        fuxi_dp_dcache_clean(ev, sizeof *ev);
 
         if (tre_idx < FUXI_IPA_RING_COUNT && total_len >= 4u && total_len <= FUXI_IPA_BUF_BYTES) {
             uint8_t *buf = fuxi_ipa_dp.rx_bufs + (size_t)tre_idx * FUXI_IPA_BUF_BYTES;
@@ -753,6 +758,9 @@ static void fuxi_ipa_data_poll(void (*receiver)(uint32_t, const uint8_t *, uint3
                 }
                 off += plen;
             }
+        }
+        {   /* 12-14 Claude: every completed TRE gives its buffer back, as hakios recycles each AP_MODEM_RX event whatever its
+               length; before, an event with an odd length (0, overflow) kept its buffer out of the ring for ever. */
             /* Re-arm next free RX TRE slot monotonically (keeps 15 active buffers in 16-slot ring) */
             const uint32_t slot = fuxi_ipa_dp.rx_prod & (FUXI_IPA_RING_COUNT - 1u);
             fuxi_ipa_dp.rx_tre[slot].addr = fuxi_ipa_dp.rx_bufs_pa + (uint64_t)slot * FUXI_IPA_BUF_BYTES;
