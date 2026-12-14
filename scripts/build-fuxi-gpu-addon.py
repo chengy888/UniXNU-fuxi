@@ -849,6 +849,9 @@ __attribute__((constructor)) static void fuxiStatusBarLayout(void) {
     snap_inc = Path(__file__).resolve().parent.parent / 'package/SnapshotFormat.inc'
     if snap_inc.is_file():
         source = source + '\n' + snap_inc.read_text()
+    splash_inc = Path(__file__).resolve().parent.parent / 'package/FuxiSplashClear.inc'   # 12-14 Claude
+    if splash_inc.is_file():
+        source = source + '\n' + splash_inc.read_text()
     return source
 
 
