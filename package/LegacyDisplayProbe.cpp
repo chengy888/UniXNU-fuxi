@@ -883,6 +883,7 @@ void native_legacy_display_late_probe(void) {
 // and GopFramebuffer keeps its software latch timer.
 extern "C" IOReturn armcpu_spi_attach(uint32_t intid, bool edge, void (*handler)(void *), void *context,
                                       uint32_t *readback, uint64_t *affinity) __attribute__((weak_import));
+extern "C" vm_offset_t ml_io_map_unmappable(vm_offset_t phys_addr, vm_size_t size, unsigned int flags);
 namespace fuxi_vblank {
 static const uint64_t kMdssBase = 0x0ae00000ull, kMdssSize = 0x1000ull, kMdpBase = 0x0ae01000ull, kMdpSize = 0x1000ull;
 static const uint32_t kGicIntid = 32u + 83u, kMdssHwIntrStatus = 0x010u, kMdssIntrMdp = 1u << 0;
@@ -919,8 +920,8 @@ static bool ensure() {
     unsigned on = 0;
     PE_parse_boot_argn("fvb", &on, sizeof(on));
     if (on != 1 || !&armcpu_spi_attach) { state = 2; return false; }
-    mdss = (uintptr_t)ml_io_map(kMdssBase, kMdssSize);
-    mdp = (uintptr_t)ml_io_map(kMdpBase, kMdpSize);
+    mdss = (uintptr_t)ml_io_map_unmappable(kMdssBase, kMdssSize, 0x7 /* VM_WIMG_IO */);
+    mdp = (uintptr_t)ml_io_map_unmappable(kMdpBase, kMdpSize, 0x7 /* VM_WIMG_IO */);
     if (!mdss || !mdp) { state = 2; printf("fuxi vblank: MDSS/MDP map failed\n"); return false; }
     disableHw();   // masked and cleared until GopFramebuffer arms it
     const IOReturn rc = armcpu_spi_attach(kGicIntid, false, irq, nullptr, nullptr, nullptr);
