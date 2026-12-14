@@ -532,9 +532,9 @@ void readCrashReason()
     }
     /* The reason is text on Qualcomm modems (Linux qcom_q6v5 prints it with %s): print it as text too. */
     {
-        char text[161];
+        char text[257];
         uint32_t k = 0;
-        for (; k < size && k < 160u; ++k) {
+        for (; k < size && k < 256u; ++k) {
             const uint8_t c = data[k];
             if (!c) break;
             text[k] = (c >= 0x20 && c < 0x7f) ? (char)c : '.';
@@ -2033,6 +2033,22 @@ void serviceLink()
                and a modem that is out of credit. */
             printf("FUXI_MODEM: %u s: the modem's status is ready %u, fatal %u, handover %u\n", second,
                    gOwner.smp2p_ready, gOwner.fatal, gOwner.handover);
+            /* 12-14 Claude: the reason read when the modem first went quiet (bb18/bb19: at 62 s) was the boot placeholder
+               "SFR Init: wdog or kernel error suspected."; the modem writes its real reason when it raises the fatal bit
+               (bb18 155 s, bb19 170 s, while downlink data flowed). Read it again on the fatal edge and 3 s later. */
+            {
+                static bool fatalSeen = false;
+                static unsigned fatalAt = 0;
+                if (gOwner.fatal && !fatalSeen) {
+                    fatalSeen = true;
+                    fatalAt = second;
+                    printf("FUXI_MODEM: %u s: fatal raised, reading the crash reason\n", second);
+                    readCrashReason();
+                } else if (fatalSeen && second == fatalAt + 3u) {
+                    printf("FUXI_MODEM: %u s: crash reason 3 s after the fatal bit\n", second);
+                    readCrashReason();
+                }
+            }
             if (detail && status.last_unknown[0]) printf("FUXI_MODEM: %u s: the last unknown channel name is %s\n",
                                                 second, status.last_unknown);
             /* The service lookups that went out. The modem only publishes the services it is asked about, so a
