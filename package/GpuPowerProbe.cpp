@@ -2209,6 +2209,7 @@ static void fuxiPipeReport(FuxiPipeState &st) {
            vals, out[0], out[1], out[2], out[3], gaps ? uint32_t(gapSum / gaps) : 0, lat ? uint32_t(latSum / lat) : 0, latMax);
 }
 // native_legacy_anim (Kerfand r307 GopFramebuffer counter) does not exist in our upstream: the [fuxi-anim] line is left out.
+extern "C" uint64_t fuxi_vblank_irq_count(void) __attribute__((weak_import));
 void fuxiStatThread(void *, wait_result_t) {
     host_cpu_load_info_data_t prev = {};
     mach_msg_type_number_t n = HOST_CPU_LOAD_INFO_COUNT;
@@ -2234,6 +2235,7 @@ void fuxiStatThread(void *, wait_result_t) {
             pd[4] = 0;
         }
         fuxiPipeReport(pipe);
+        if (&fuxi_vblank_irq_count) printf("[fuxi-vblank] irqs %llu\n", (unsigned long long)fuxi_vblank_irq_count());   // 12-14: fvb=1 hardware VBlank
         if (sheng_cpufreq_poll) sheng_cpufreq_poll();   // refresh native_cpufreq_row (nothing else calls it on fuxi)
         const uint32_t flips = &native_legacy_direct[0] ? native_legacy_direct[0] : 0;
         const uint32_t fps = (flips - prevFlips) / 5; prevFlips = flips;

@@ -873,3 +873,76 @@ void native_legacy_display_late_probe(void) {
     native_legacy_display_checkpoint();
 }
 }
+
+// ---- 12-14 Claude: hardware DPU VBlank IRQ for GopFramebuffer PR 16 (gop-hw-vblank) ----
+// Ported from zus12873/UniXNU-sheng feat/sheng-standby-psci-ifpc-gpu-tuning package/ShengDisplayStandby.cpp
+// (mdssVblankIrq / vblankApplyHw / sheng_dpu_vblank_register / _arm / _last_abs) and ShengDisplayStandby.h
+// (SM8550 MDSS 0x0ae00000, MDP 0x0ae01000, GIC SPI 83, MDP INTR_EN/STATUS/CLEAR 0x10/0x14/0x18, INTF_1 VSYNC bit 27).
+// Same SoC (SM8550 / DPU 9.0); fuxi drives one DSI on INTF_1. fuxi has no display standby driver, so the clock-gated
+// and suspend checks of the original are left out. Off unless boot argument fvb=1: without it register() answers -1
+// and GopFramebuffer keeps its software latch timer.
+extern "C" IOReturn armcpu_spi_attach(uint32_t intid, bool edge, void (*handler)(void *), void *context,
+                                      uint32_t *readback, uint64_t *affinity) __attribute__((weak_import));
+namespace fuxi_vblank {
+static const uint64_t kMdssBase = 0x0ae00000ull, kMdssSize = 0x1000ull, kMdpBase = 0x0ae01000ull, kMdpSize = 0x1000ull;
+static const uint32_t kGicIntid = 32u + 83u, kMdssHwIntrStatus = 0x010u, kMdssIntrMdp = 1u << 0;
+static const uint32_t kMdpIntrEn = 0x010u, kMdpIntrStatus = 0x014u, kMdpIntrClear = 0x018u, kIntf1Vsync = 1u << 27;
+static volatile uintptr_t mdss, mdp;
+static volatile uint32_t state;   // 0 untried, 1 enabled, 2 off / failed
+static volatile uint32_t wanted, faulted, spurious;
+static volatile uint64_t irqs, lastAbs;
+static void (*volatile cb)(void *);
+static void *volatile cbCtx;
+static inline uint32_t rd(uintptr_t b, uint32_t o) { return *(volatile uint32_t *)(b + o); }
+static inline void wr(uintptr_t b, uint32_t o, uint32_t v) { *(volatile uint32_t *)(b + o) = v; __asm__ volatile("dsb sy" ::: "memory"); }
+static void disableHw() {
+    if (!mdp) return;
+    wr(mdp, kMdpIntrEn, rd(mdp, kMdpIntrEn) & ~kIntf1Vsync);
+    wr(mdp, kMdpIntrClear, kIntf1Vsync);
+}
+static void irq(void *) {
+    if (!mdss || !mdp || faulted) return;
+    if (!(rd(mdss, kMdssHwIntrStatus) & kMdssIntrMdp)) {
+        if (__atomic_fetch_add(&spurious, 1u, __ATOMIC_RELAXED) > 50000u) { faulted = 1; disableHw(); }
+        return;
+    }
+    if (rd(mdp, kMdpIntrStatus) & kIntf1Vsync) {
+        wr(mdp, kMdpIntrClear, kIntf1Vsync);
+        __atomic_store_n(&lastAbs, mach_absolute_time(), __ATOMIC_RELEASE);
+        __atomic_fetch_add(&irqs, 1ull, __ATOMIC_RELAXED);
+        void (*f)(void *) = __atomic_load_n(&cb, __ATOMIC_ACQUIRE);
+        if (f) f(__atomic_load_n(&cbCtx, __ATOMIC_ACQUIRE));
+    } else if (__atomic_fetch_add(&spurious, 1u, __ATOMIC_RELAXED) > 50000u) { faulted = 1; disableHw(); }
+}
+static bool ensure() {
+    if (state) return state == 1;
+    unsigned on = 0;
+    PE_parse_boot_argn("fvb", &on, sizeof(on));
+    if (on != 1 || !&armcpu_spi_attach) { state = 2; return false; }
+    mdss = (uintptr_t)ml_io_map(kMdssBase, kMdssSize);
+    mdp = (uintptr_t)ml_io_map(kMdpBase, kMdpSize);
+    if (!mdss || !mdp) { state = 2; printf("fuxi vblank: MDSS/MDP map failed\n"); return false; }
+    disableHw();   // masked and cleared until GopFramebuffer arms it
+    const IOReturn rc = armcpu_spi_attach(kGicIntid, false, irq, nullptr, nullptr, nullptr);
+    state = rc == kIOReturnSuccess ? 1 : 2;
+    printf("fuxi vblank: GIC SPI 83 (INTF_1 VSYNC) attach rc=%x -> %s\n", rc, state == 1 ? "on" : "off");
+    return state == 1;
+}
+}  // namespace fuxi_vblank
+
+extern "C" int sheng_dpu_vblank_register(void (*f)(void *), void *ctx) {
+    if (!fuxi_vblank::ensure()) return -1;
+    __atomic_store_n(&fuxi_vblank::cbCtx, ctx, __ATOMIC_RELEASE);
+    __atomic_store_n(&fuxi_vblank::cb, f, __ATOMIC_RELEASE);
+    return 0;
+}
+extern "C" void sheng_dpu_vblank_arm(bool enable) {
+    using namespace fuxi_vblank;
+    if (state != 1 || faulted) return;
+    const uint32_t want = enable ? 1u : 0u;
+    if (__atomic_exchange_n(&wanted, want, __ATOMIC_ACQ_REL) == want) return;
+    if (enable) { wr(mdp, kMdpIntrClear, kIntf1Vsync); wr(mdp, kMdpIntrEn, rd(mdp, kMdpIntrEn) | kIntf1Vsync); }
+    else disableHw();
+}
+extern "C" uint64_t sheng_dpu_vblank_last_abs(void) { return __atomic_load_n(&fuxi_vblank::lastAbs, __ATOMIC_ACQUIRE); }
+extern "C" uint64_t fuxi_vblank_irq_count(void) { return __atomic_load_n(&fuxi_vblank::irqs, __ATOMIC_RELAXED); }
