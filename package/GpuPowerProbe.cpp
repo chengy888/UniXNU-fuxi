@@ -2175,12 +2175,46 @@ extern "C" char native_cpufreq_row[120] __attribute__((weak));
 extern "C" void sheng_cpufreq_poll(void) __attribute__((weak));
 extern "C" volatile uint32_t native_legacy_direct[] __attribute__((weak));
 extern "C" volatile uint32_t native_legacy_swapstat[] __attribute__((weak));
+extern "C" volatile uint64_t (*native_legacy_ring)[2] __attribute__((weak));
+extern "C" volatile uint32_t native_legacy_ring_cap __attribute__((weak));
+extern "C" volatile uint32_t native_legacy_ring_count __attribute__((weak));
+// 12-14 Claude: [fuxi-pipe] reads GopFramebuffer's swap lifecycle ring (event<<56 | slot+1<<48 | validated-not-retired<<40 | fences<<24 | tag)
+// to tell whether the compositor overlaps frames: at each validation (event 1) how many swaps were already validated and not retired, the
+// time from the last retire (event 6) to the next validation, and validation to retire per swap. Read only; prints every 5 s.
+struct FuxiPipeState {uint32_t seen; uint64_t lastRetire; uint32_t tag[8]; uint64_t at[8]; unsigned next;};
+static void fuxiPipeReport(FuxiPipeState &st) {
+    if (!&native_legacy_ring_cap || !&native_legacy_ring || !native_legacy_ring || !native_legacy_ring_cap) return;
+    const uint32_t cap = native_legacy_ring_cap, end = native_legacy_ring_count;
+    uint32_t from = st.seen;
+    if (end - from > cap) from = end - cap;
+    uint32_t vals = 0, out[4] = {}, gaps = 0, lat = 0, latMax = 0;
+    uint64_t gapSum = 0, latSum = 0;
+    for (uint32_t i = from; i != end; ++i) {
+        const uint64_t t = native_legacy_ring[i & (cap - 1)][0], w = native_legacy_ring[i & (cap - 1)][1];
+        const unsigned ev = unsigned(w >> 56), pending = unsigned((w >> 40) & 255);
+        const uint32_t tag = uint32_t(w & 0xffffff);
+        if (ev == 1) {
+            ++vals; ++out[pending >= 3 ? 3 : pending];
+            if (st.lastRetire && t > st.lastRetire && t - st.lastRetire < 1000000) {gapSum += t - st.lastRetire; ++gaps;}
+            st.tag[st.next & 7] = tag; st.at[st.next & 7] = t; ++st.next;
+        } else if (ev == 6) {
+            st.lastRetire = t;
+            for (unsigned k = 0; k < 8; ++k) if (st.tag[k] == tag && st.at[k] && t > st.at[k]) {
+                const uint64_t d = t - st.at[k]; if (d < 1000000) {latSum += d; ++lat; if (d > latMax) latMax = uint32_t(d);} st.at[k] = 0; break;
+            }
+        }
+    }
+    st.seen = end;
+    printf("[fuxi-pipe] val %u pending0 %u 1 %u 2 %u 3+ %u | retire->val avg %u us | val->retire avg %u us max %u\n",
+           vals, out[0], out[1], out[2], out[3], gaps ? uint32_t(gapSum / gaps) : 0, lat ? uint32_t(latSum / lat) : 0, latMax);
+}
 // native_legacy_anim (Kerfand r307 GopFramebuffer counter) does not exist in our upstream: the [fuxi-anim] line is left out.
 void fuxiStatThread(void *, wait_result_t) {
     host_cpu_load_info_data_t prev = {};
     mach_msg_type_number_t n = HOST_CPU_LOAD_INFO_COUNT;
     host_statistics(host_self(), HOST_CPU_LOAD_INFO, (host_info_t)&prev, &n);
     uint32_t prevFlips = 0, pd[14] = {}, ps[16] = {};
+    FuxiPipeState pipe = {};
     for (;;) {
         IOSleep(5000);
         // fuxi r237: display pipeline per 5 s: swaps validated / flips / latches, mean+max latch, GPU-fence waits (mean, >=8 ms),
@@ -2199,6 +2233,7 @@ void fuxiStatThread(void *, wait_result_t) {
             for (int k = 0; k < 16; ++k) ps[k] = s[k];
             pd[4] = 0;
         }
+        fuxiPipeReport(pipe);
         if (sheng_cpufreq_poll) sheng_cpufreq_poll();   // refresh native_cpufreq_row (nothing else calls it on fuxi)
         const uint32_t flips = &native_legacy_direct[0] ? native_legacy_direct[0] : 0;
         const uint32_t fps = (flips - prevFlips) / 5; prevFlips = flips;
