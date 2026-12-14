@@ -45,6 +45,18 @@ extern "C" int native_ufs_root_diagnostics(char *buffer, size_t capacity, const 
 // causes ld to emit a DYLD_CHAINED_IMPORT entry, which XnuPrelink rejects.
 extern "C" void boot_progress_poll(void) {}
 
+// RamBlock PR 7 weak-imports native_ufs_store_readv (ShengUfs PR 18, not in the pinned ShengUfs). A weak import that stays
+// unresolved breaks the prelinked kernel link, so define it strongly here as the plain per-run loop RamBlock would fall back to.
+// Layout is RamBlock's NativeUfsStoreRun; nonzero means every run was read.
+struct FuxiUfsStoreRun { uint64_t rel; uint32_t blocks; void *dst; };
+extern "C" int native_ufs_store_read(uint64_t rel, uint32_t blocks, void *dst);
+extern "C" int native_ufs_store_readv(const FuxiUfsStoreRun *runs, uint32_t count)
+{
+    for (uint32_t k = 0; k < count; ++k)
+        if (!native_ufs_store_read(runs[k].rel, runs[k].blocks, runs[k].dst)) return 0;
+    return 1;
+}
+
 // NativeRamBlock weak-imports ml_static_mfree_prepare (a macOS-27 kernel patch).
 // Returning false keeps loader-memory release disabled cleanly on iOS 27 while
 // resolving the authenticated pointer as a static rebase with zero chained imports.
