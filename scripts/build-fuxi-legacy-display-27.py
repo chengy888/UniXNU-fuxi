@@ -482,6 +482,31 @@ def adapt_fuxi_legacy_display(source):
             '              directScalerVer,directBootOpMode,directBootScalerOpMode);',
         ),
         (
+            # GopFramebuffer PR 16 arms the hardware VBlank at the end of flip(); keep that call (4-tuple: PR 16 form first, plain form second).
+            '    void flip(uint32_t iova,uint32_t stride) {\n'
+            '        shownStride=stride;\n'
+            '        for(uint32_t vig:kVig){mdp[(vig+0x14)/4]=iova;mdp[(vig+0x24)/4]=stride&0xffff;}\n'
+            '        __asm__ volatile("dsb sy" ::: "memory");\n'
+            '        mdp[kCtlFlush/4]=0x3;\n'
+            '        __asm__ volatile("dsb sy" ::: "memory");\n'
+            '        if(gopHwVblank && &sheng_dpu_vblank_arm)sheng_dpu_vblank_arm(true);\n'
+            '    }',
+            '    void flip(uint32_t iova,uint32_t stride) {\n'
+            '        shownStride=stride;\n'
+            '        programDirectScale(iova!=directBootIova);\n'
+            '        for(unsigned i=0;i<directPipeCount;++i) {\n'
+            '            mdp[(directPipes[i]+0x14u)/4]=iova+directPipeOffsets[i];\n'
+            '            mdp[(directPipes[i]+0x24u)/4]=stride&0xffffu;\n'
+            '        }\n'
+            '        __asm__ volatile("dsb sy" ::: "memory");\n'
+            '        mdp[directCtlFlush/4]=directFlushMask;\n'
+            '        __asm__ volatile("dsb sy" ::: "memory");\n'
+            '        if(directNeedStart) {\n'
+            '            mdp[directCtlStart/4]=1u;\n'
+            '            __asm__ volatile("dsb sy" ::: "memory");\n'
+            '        }\n'
+            '        if(gopHwVblank && &sheng_dpu_vblank_arm)sheng_dpu_vblank_arm(true);\n'
+            '    }',
             '    void flip(uint32_t iova,uint32_t stride) {\n'
             '        shownStride=stride;\n'
             '        for(uint32_t vig:kVig){mdp[(vig+0x14)/4]=iova;mdp[(vig+0x24)/4]=stride&0xffff;}\n'
