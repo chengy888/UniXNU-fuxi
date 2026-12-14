@@ -737,7 +737,7 @@ static void fuxi_ipa_data_poll(void (*receiver)(uint32_t, const uint8_t *, uint3
         const uint32_t total_len = ev->len;
         /* 12-14 Claude, as hakios gsi_pop_event_ex: only an event whose transfer pointer is an aligned TRE of our ring
            completed a buffer; any other event gives none back, so the ring never gets a 16th TRE over one the GSI owns. */
-        const bool tre_ok = ev->xfer_ptr >= fuxi_ipa_dp.rx_tre_pa &&
+        const int tre_ok = ev->xfer_ptr >= fuxi_ipa_dp.rx_tre_pa &&
                             ev->xfer_ptr < fuxi_ipa_dp.rx_tre_pa + FUXI_IPA_RING_COUNT * 16u &&
                             !((ev->xfer_ptr - fuxi_ipa_dp.rx_tre_pa) & 15u);
         if (!tre_ok) fuxi_ipa_dp.rx_bad_ev++;
