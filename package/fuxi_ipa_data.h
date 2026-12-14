@@ -140,6 +140,7 @@ struct fuxi_ipa_data_state {
     uint32_t rx_prod, rx_ev_cons;
     uint32_t cmd_prod, cmd_ev_cons;
     uint64_t tx_ok, rx_ok, rx_frames, tx_err;
+    uint64_t rx_bad_ev;   /* 12-14: RX events that name no TRE of ours (not recycled) */
     uint8_t  ready, tried, allocated;
 };
 
@@ -734,6 +735,12 @@ static void fuxi_ipa_data_poll(void (*receiver)(uint32_t, const uint8_t *, uint3
 
         const uint32_t tre_idx = (uint32_t)((ev->xfer_ptr - fuxi_ipa_dp.rx_tre_pa) / 16u);
         const uint32_t total_len = ev->len;
+        /* 12-14 Claude, as hakios gsi_pop_event_ex: only an event whose transfer pointer is an aligned TRE of our ring
+           completed a buffer; any other event gives none back, so the ring never gets a 16th TRE over one the GSI owns. */
+        const bool tre_ok = ev->xfer_ptr >= fuxi_ipa_dp.rx_tre_pa &&
+                            ev->xfer_ptr < fuxi_ipa_dp.rx_tre_pa + FUXI_IPA_RING_COUNT * 16u &&
+                            !((ev->xfer_ptr - fuxi_ipa_dp.rx_tre_pa) & 15u);
+        if (!tre_ok) fuxi_ipa_dp.rx_bad_ev++;
 
         if (tre_idx < FUXI_IPA_RING_COUNT && total_len >= 4u && total_len <= FUXI_IPA_BUF_BYTES) {
             uint8_t *buf = fuxi_ipa_dp.rx_bufs + (size_t)tre_idx * FUXI_IPA_BUF_BYTES;
@@ -759,7 +766,7 @@ static void fuxi_ipa_data_poll(void (*receiver)(uint32_t, const uint8_t *, uint3
                 off += plen;
             }
         }
-        {   /* 12-14 Claude: every completed TRE gives its buffer back, as hakios recycles each AP_MODEM_RX event whatever its
+        if (tre_ok) {   /* 12-14 Claude: every completed TRE gives its buffer back, as hakios recycles each AP_MODEM_RX event whatever its
                length; before, an event with an odd length (0, overflow) kept its buffer out of the ring for ever. */
             /* Re-arm next free RX TRE slot monotonically (keeps 15 active buffers in 16-slot ring) */
             const uint32_t slot = fuxi_ipa_dp.rx_prod & (FUXI_IPA_RING_COUNT - 1u);
@@ -807,10 +814,11 @@ static void fuxi_ipa_data_report(unsigned second)
     if (!fuxi_ipa_dp.ready || second % 10u) return;
     const vm_offset_t g = fuxi_ipa_dp.gsi_reg;
     const uint32_t tch = FUXI_IPA_V55_TX_CH, rch = FUXI_IPA_V55_RX_CH;
-    printf("FUXI_MODEM: ipa-dp %u s: tx_ok %llu tx_err %llu rx_ok %llu rx_frames %llu tx_prod %u rx_prod %u rx_ev_cons %u err_log %#x\n",
+    printf("FUXI_MODEM: ipa-dp %u s: tx_ok %llu tx_err %llu rx_ok %llu rx_frames %llu tx_prod %u rx_prod %u rx_ev_cons %u err_log %#x bad_ev %llu\n",
            second, (unsigned long long)fuxi_ipa_dp.tx_ok, (unsigned long long)fuxi_ipa_dp.tx_err,
            (unsigned long long)fuxi_ipa_dp.rx_ok, (unsigned long long)fuxi_ipa_dp.rx_frames,
-           fuxi_ipa_dp.tx_prod, fuxi_ipa_dp.rx_prod, fuxi_ipa_dp.rx_ev_cons, fuxi_dp_rd(g, FUXI_GSI_ERROR_LOG));
+           fuxi_ipa_dp.tx_prod, fuxi_ipa_dp.rx_prod, fuxi_ipa_dp.rx_ev_cons, fuxi_dp_rd(g, FUXI_GSI_ERROR_LOG),
+           (unsigned long long)fuxi_ipa_dp.rx_bad_ev);
     printf("FUXI_MODEM: ipa-dp %u s: txch c0 %#x c4 %#x c6 %#x | rxch c0 %#x c4 %#x c6 %#x | ev0 c0 %#x c4 %#x c6 %#x | ev1 c0 %#x c4 %#x c6 %#x\n",
            second, fuxi_dp_rd(g, FUXI_GSI_CH_CNTXT_0(tch)), fuxi_dp_rd(g, FUXI_GSI_CH_CNTXT_0(tch) + 0x10u),
            fuxi_dp_rd(g, FUXI_GSI_CH_CNTXT_0(tch) + 0x18u), fuxi_dp_rd(g, FUXI_GSI_CH_CNTXT_0(rch)),
