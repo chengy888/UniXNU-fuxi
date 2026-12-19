@@ -138,7 +138,7 @@ jobs:
             --apple-trust "$RUNNER_TEMP/apple-trust.bundle" \
             --output-addon "$RUNNER_TEMP/gpuaddon.bin" \
             --output-trust "$RUNNER_TEMP/owner-trust.bundle" \
-            --target ios27 `
+            --target ios27 \
             --wifi
       - name: check rust metal bridge output
         id: bridge-output
