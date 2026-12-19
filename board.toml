@@ -150,6 +150,7 @@ kernel_args = [
   "jetsam-min-mb=256",
   "native-source-storage=1",
   "native-ufs-root=1",
+  "vermeer-root-partition=unixnu",
   "data-persist=2",
   "owner-staged-apps=1",
   "-apfs_shared_datavolume",
@@ -232,8 +233,8 @@ persistent_data = true
 # Local change (256 GB fuxi, no "unixnu" partition): root image and persistent Data go to Android's userdata
 # partition (fastboot partition-size:userdata 0x3804BBB000, 4096-byte LBAs); first_lba from the 512 GB layout, only
 # the capacity is checked by the userdata step.
-first_lba = 3110976
-last_lba = 61850618
+first_lba = 25150210
+last_lba = 61850620
 lba_bytes = 4096
 
 [adt.chosen.u32]
