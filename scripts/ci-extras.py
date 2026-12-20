@@ -61,9 +61,12 @@ def build_native_metal():
     bundle = out / 'NativeAdrenoMetal.bundle'
     if not bundle.is_dir():
         cands = list(out.rglob('NativeAdrenoMetal.bundle'))
-        if not cands:
+        if cands:
+            bundle = cands[0]
+        elif (out / 'NativeAdrenoMetal').is_file() and (out / 'Info.plist').is_file():
+            bundle = out
+        else:
             raise SystemExit(f'NativeMetal bundle not found under {out}')
-        bundle = cands[0]
     add_dir('addons/NativeAdrenoMetalNM.bundle', bundle)
     print('added addons/NativeAdrenoMetalNM.bundle')
 
