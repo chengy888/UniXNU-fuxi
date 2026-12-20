@@ -222,7 +222,7 @@ jobs:
           OS: ${{ inputs.os }}
           FUXI_SENSOR_PACK_KEY: ${{ secrets.FUXI_SENSOR_PACK_KEY }}
         run: |
-          python3 -m pip install --quiet pynacl
+          python3 -m pip install --quiet --break-system-packages pynacl
           git clone -q --depth 1 https://github.com/Kerfand/UniXNU.git "$RUNNER_TEMP/UniXNU-nm"
           NM_UNIXNU="$RUNNER_TEMP/UniXNU-nm" python3 scripts/ci-extras.py
       - name: root image
