@@ -150,10 +150,12 @@ def main():
             '-I', str(src),
             str(src / 'fuxi-logdump.m'),
             str(src / 'fuxi-sensord.m'),
+            str(src / 'FuxiShaderCacheCheck.m'),
             str(src / 'SensorsCompass.c'),
             str(src / 'SensorsFixed.c'),
             '-framework', 'Foundation',
             '-framework', 'IOKit',
+            '-weak_framework', 'Metal',
             '-o', str(logdump_bin),
         ], check=True)
         logdump_bin.chmod(0o755)
