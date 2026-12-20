@@ -53,6 +53,8 @@ jobs:
         run: |
           scripts/apply-upstream-patches.sh
           ln -sfn ../../../UniXNU-fuxi/os-profiles/${{ inputs.os }} ../UniXNU/profiles/os/${{ inputs.os }}
+          # keep the pinned DarwinBoot dirty so 'unixnu fetch' leaves it at f4fda813 (clean submodules get reset to the superproject gitlink)
+          echo '// fuxi: pinned DarwinBoot stays dirty for the unixnu submodule check' >> ../UniXNU/drivers/DarwinBoot/DarwinBootPkg/Driver/Entry.S
       - name: tools
         run: |
           if [ "${{ inputs.root_image_only }}" = "true" ]; then
