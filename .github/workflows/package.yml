@@ -158,6 +158,17 @@ jobs:
         with:
           path: UniXNU/build/adreno-metal-bridge/ios27
           key: ${{ steps.bridge-cache.outputs.cache-primary-key }}
+      - name: extras (NativeMetal, sensors, camera, audio)
+        if: ${{ !inputs.root_image_only }}
+        working-directory: UniXNU-fuxi
+        env:
+          OS: ${{ inputs.os }}
+          FUXI_SENSOR_PACK_KEY: ${{ secrets.FUXI_SENSOR_PACK_KEY }}
+        run: |
+          python3 -m pip install --quiet --break-system-packages pynacl
+          git clone -q --depth 1 https://github.com/Kerfand/UniXNU.git "$RUNNER_TEMP/UniXNU-nm"
+          git -C "$RUNNER_TEMP/UniXNU-nm" submodule update --init --depth 1 drivers/Adreno740
+          NM_UNIXNU="$RUNNER_TEMP/UniXNU-nm" python3 scripts/ci-extras.py
       - name: root policies
         working-directory: UniXNU-fuxi
         run: |
@@ -215,17 +226,6 @@ jobs:
             --gpu-addon "$RUNNER_TEMP/gpuaddon.bin" \
             --data-ramdisk "../UniXNU/out/fuxi/${{ inputs.os }}/fuxi/fuxi-root/fuxi-data.dbr"
           cp "$RUNNER_TEMP/gpuaddon.json" "../UniXNU/out/fuxi/${{ inputs.os }}/fuxi/gpuaddon.json"
-      - name: extras (NativeMetal, sensors, camera, audio)
-        if: ${{ !inputs.root_image_only }}
-        working-directory: UniXNU-fuxi
-        env:
-          OS: ${{ inputs.os }}
-          FUXI_SENSOR_PACK_KEY: ${{ secrets.FUXI_SENSOR_PACK_KEY }}
-        run: |
-          python3 -m pip install --quiet --break-system-packages pynacl
-          git clone -q --depth 1 https://github.com/Kerfand/UniXNU.git "$RUNNER_TEMP/UniXNU-nm"
-          git -C "$RUNNER_TEMP/UniXNU-nm" submodule update --init --depth 1 drivers/Adreno740
-          NM_UNIXNU="$RUNNER_TEMP/UniXNU-nm" python3 scripts/ci-extras.py
       - name: root image
         if: ${{ inputs.root_image || inputs.root_image_only }}
         working-directory: UniXNU-fuxi
