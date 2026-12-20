@@ -136,7 +136,7 @@ text_fixups = [
   "dyld_shared_cache_arm64e.01,416f058,21020054,11000014",
 ]
 kernel_args = [
-  "debug=0x14e",
+  "gpu-nm=0",
   "use_contiguous_hint=0",
   "kt_fixed_zones=120",
   "-no_slto_panic",
