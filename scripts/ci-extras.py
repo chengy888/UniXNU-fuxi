@@ -44,8 +44,10 @@ def load_module(name, path):
 
 
 def build_native_metal():
-    nm_repo = WORK / 'nm-repo'
+    W = DEVICE.parent
+    nm_repo = W / 'work' / 'ref' / 'foxnm'
     if not nm_repo.is_dir():
+        nm_repo.parent.mkdir(parents=True, exist_ok=True)
         run(['git', 'clone', '-q', 'https://github.com/FoXLinne/NativeMetal.git', nm_repo])
         run(['git', '-C', nm_repo, 'checkout', '-q', '3ecd503b7ec309c5a8fe9100212345f0791092fe'])
         run(['git', '-C', nm_repo, 'apply', '--whitespace=nowarn',
@@ -53,22 +55,52 @@ def build_native_metal():
     unixnu_nm = Path(os.environ.get('NM_UNIXNU', str(UNIXNU)))
     builder = unixnu_nm / 'scripts' / 'build-native-metal-plugin.py'
     out = WORK / 'nm-bundle'
+    # 1) UniXNU main builder -> Mesa archives, Rust FFI, Info.plist
     run([sys.executable, builder, '--target', 'ios27', '--source', nm_repo, '--out', out,
          '--mesa-src', unixnu_nm / '.cache' / 'mesa-work',
          '--mesa-arm64e', unixnu_nm / 'build' / 'mesa-tu-ios27',
          '--mesa-host', unixnu_nm / 'build' / 'mesa-compiler-host',
          '--work', unixnu_nm / 'build' / 'native-metal-v2-work-ios27'])
-    bundle = out / 'NativeAdrenoMetal.bundle'
-    if not bundle.is_dir():
-        cands = list(out.rglob('NativeAdrenoMetal.bundle'))
-        if cands:
-            bundle = cands[0]
-        elif (out / 'NativeAdrenoMetal').is_file() and (out / 'Info.plist').is_file():
-            bundle = out
-        else:
-            raise SystemExit(f'NativeMetal bundle not found under {out}')
+    # 2) device build (scripts/nativemetal/build-fox.py) adds the fuxi fx-*.inc patches
+    #    (backlight/BGRA/auto-brightness/rotate/clockquad + shader cache dir constructor)
+    nm_ios = W / 'work' / 'nm-ios'
+    shutil.rmtree(nm_ios, ignore_errors=True)
+    shutil.copytree(DEVICE / 'scripts' / 'nativemetal', nm_ios)
+    bf = nm_ios / 'build-fox.py'
+    bf.write_text(bf.read_text().replace('/Users/kerfand/UniXNU-Fuxi-iOS27', str(W)))
+    cache = W / 'UniXNU' / '.cache' / 'mesa-work'
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    if cache.is_symlink():
+        cache.unlink()
+    if not cache.exists():
+        cache.symlink_to(unixnu_nm / '.cache' / 'mesa-work')
+    mesa_bld = W / 'UniXNU' / 'build' / 'mesa-tu-ios27'
+    mesa_bld.parent.mkdir(parents=True, exist_ok=True)
+    if mesa_bld.is_symlink():
+        mesa_bld.unlink()
+    if not mesa_bld.exists():
+        mesa_bld.symlink_to(unixnu_nm / 'build' / 'mesa-tu-ios27')
+    rsrc = (unixnu_nm / 'build' / 'native-metal-v2-work-ios27' / 'cargo-target'
+            / 'arm64e-apple-ios' / 'release' / 'libnative_metal_v2_ffi.a')
+    rdst = W / 'work' / 'nm-target-fox' / 'arm64e-apple-ios' / 'release' / 'libnative_metal_v2_ffi.a'
+    rdst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(rsrc, rdst)
+    run([sys.executable, bf])
+    exe = nm_ios / 'out-fox' / 'NativeAdrenoMetal'
+    bundle = nm_ios / 'out-fox' / 'NativeAdrenoMetal.bundle'
+    shutil.rmtree(bundle, ignore_errors=True)
+    bundle.mkdir(parents=True)
+    info = out / 'Info.plist'
+    if not info.is_file():
+        cands = list(out.rglob('Info.plist'))
+        if not cands:
+            raise SystemExit('NativeMetal Info.plist not found')
+        info = cands[0]
+    shutil.copyfile(info, bundle / 'Info.plist')
+    shutil.copyfile(exe, bundle / 'NativeAdrenoMetal')
+    run(['codesign', '--force', '--sign', '-', '--pagesize', '4096', bundle])
     add_dir('addons/NativeAdrenoMetalNM.bundle', bundle)
-    print('added addons/NativeAdrenoMetalNM.bundle')
+    print('added addons/NativeAdrenoMetalNM.bundle (device fx build)')
 
 
 def main():
