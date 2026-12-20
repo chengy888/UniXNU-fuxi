@@ -167,7 +167,7 @@ jobs:
         run: |
           python3 -m pip install --quiet --break-system-packages pynacl
           git clone -q --depth 1 https://github.com/Kerfand/UniXNU.git "$RUNNER_TEMP/UniXNU-nm"
-          git -C "$RUNNER_TEMP/UniXNU-nm" submodule update --init --depth 1 drivers/Adreno740
+          git -C "$RUNNER_TEMP/UniXNU-nm" submodule update --init --depth 1 drivers/Adreno740 drivers/GopFramebuffer
           NM_UNIXNU="$RUNNER_TEMP/UniXNU-nm" python3 scripts/ci-extras.py
       - name: root policies
         working-directory: UniXNU-fuxi
