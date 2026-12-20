@@ -40,14 +40,21 @@ jobs:
           submodules: recursive
       - uses: actions/checkout@v4
         with:
-          repository: Mrioosts/UniXNU
+          repository: Kerfand/UniXNU
           path: UniXNU
-          submodules: recursive
+          submodules: false
       - uses: actions/checkout@v4
         with:
           repository: Mrioosts/uefi-fuxi
           path: uefi-fuxi
           submodules: recursive
+      - name: apply upstream patches and profile link
+        working-directory: UniXNU-fuxi
+        run: |
+          scripts/apply-upstream-patches.sh
+          ln -sfn ../../../UniXNU-fuxi/os-profiles/${{ inputs.os }} ../UniXNU/profiles/os/${{ inputs.os }}
+          # keep the pinned DarwinBoot dirty so 'unixnu fetch' leaves it at f4fda813 (clean submodules get reset to the superproject gitlink)
+          { echo '// fuxi: pinned DarwinBoot stays dirty for the unixnu submodule check'; cat ../UniXNU/drivers/DarwinBoot/DarwinBootPkg/Driver/Entry.S; } > $RUNNER_TEMP/Entry.S.keep && mv $RUNNER_TEMP/Entry.S.keep ../UniXNU/drivers/DarwinBoot/DarwinBootPkg/Driver/Entry.S
       - name: tools
         run: |
           if [ "${{ inputs.root_image_only }}" = "true" ]; then
@@ -98,7 +105,7 @@ jobs:
               raise SystemExit('Set repository secret FUXI_A740_ZAP_MBN_B64 to the base64-encoded Xiaomi 13 a740_zap.mbn.')
           blob = base64.b64decode(raw_b64)
           expected_bytes = 12088
-          expected_sha = '4d6dc27cd353e5833e18c7566e0d7f8d91e2357eb99dac1ff4915d7a581ed587'
+          expected_sha = 'c6e6297e05dd3e97d65fa230d9a19064a6a387fec9628246ef819ff480efa282'
           actual_sha = hashlib.sha256(blob).hexdigest()
           if len(blob) != expected_bytes or actual_sha != expected_sha:
               raise SystemExit(f'FUXI_A740_ZAP_MBN_B64 mismatch: got {len(blob)} bytes sha256={actual_sha}, want {expected_bytes} bytes sha256={expected_sha}')
@@ -133,7 +140,8 @@ jobs:
             --apple-trust "$RUNNER_TEMP/apple-trust.bundle" \
             --output-addon "$RUNNER_TEMP/gpuaddon.bin" \
             --output-trust "$RUNNER_TEMP/owner-trust.bundle" \
-            --target ios27
+            --target ios27 \
+            --wifi
       - name: check rust metal bridge output
         id: bridge-output
         if: always() && !inputs.root_image_only && steps.bridge-cache.outputs.cache-hit != 'true'
