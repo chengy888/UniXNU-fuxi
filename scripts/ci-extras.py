@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""fuxi CI extras: add NativeMetal GPU, fuxi-sensord sensor pack, camera HAL and audio HAL to
-the gpuaddon + owner trust produced by the 'gpu addon and owner trust' step.
-Run BEFORE the package step so the boot image embeds everything."""
+"""fuxi CI extras: add NativeMetal GPU, fuxi-sensord sensor pack, camera HAL, audio HAL,
+Apple ID dylib, camera V57 plists and Bluetooth runtime services to the gpuaddon + owner trust.
+Runs AFTER the 'root policies' step (OS DMG decrypted) and BEFORE the 'package' step."""
 import base64
 import importlib.util
 import json
@@ -43,6 +43,7 @@ def load_module(name, path):
     return mod
 
 
+# ---------------------------------------------------------------- NativeMetal
 def build_native_metal():
     W = DEVICE.parent
     nm_repo = W / 'work' / 'ref' / 'foxnm'
@@ -55,14 +56,11 @@ def build_native_metal():
     unixnu_nm = Path(os.environ.get('NM_UNIXNU', str(UNIXNU)))
     builder = unixnu_nm / 'scripts' / 'build-native-metal-plugin.py'
     out = WORK / 'nm-bundle'
-    # 1) UniXNU main builder -> Mesa archives, Rust FFI, Info.plist
     run([sys.executable, builder, '--target', 'ios27', '--source', nm_repo, '--out', out,
          '--mesa-src', unixnu_nm / '.cache' / 'mesa-work',
          '--mesa-arm64e', unixnu_nm / 'build' / 'mesa-tu-ios27',
          '--mesa-host', unixnu_nm / 'build' / 'mesa-compiler-host',
          '--work', unixnu_nm / 'build' / 'native-metal-v2-work-ios27'])
-    # 2) device build (scripts/nativemetal/build-fox.py) adds the fuxi fx-*.inc patches
-    #    (backlight/BGRA/auto-brightness/rotate/clockquad + shader cache dir constructor)
     nm_ios = W / 'work' / 'nm-ios'
     shutil.rmtree(nm_ios, ignore_errors=True)
     shutil.copytree(DEVICE / 'scripts' / 'nativemetal', nm_ios)
@@ -103,6 +101,82 @@ def build_native_metal():
     print('added addons/NativeAdrenoMetalNM.bundle (device fx build)')
 
 
+# ---------------------------------------------------------------- OS DMG mount
+def mount_os_root():
+    ipsw = UNIXNU / 'out' / 'ipsw'
+    dmgs = sorted(ipsw.glob('*/*.dmg'), key=lambda p: p.stat().st_size, reverse=True)
+    if not dmgs:
+        raise SystemExit('no OS dmg under out/ipsw')
+    dmg = dmgs[0]
+    print('mounting OS dmg', dmg, flush=True)
+    mp = WORK / 'osroot'
+    shutil.rmtree(mp, ignore_errors=True)
+    mp.mkdir(parents=True)
+    subprocess.run(['hdiutil', 'attach', '-readonly', '-nobrowse', '-noverify', '-noautoopen',
+                    '-mountpoint', str(mp), str(dmg)], check=True)
+    return mp
+
+
+def detach_os_root(mp):
+    subprocess.run(['hdiutil', 'detach', str(mp)], check=False)
+
+
+# ---------------------------------------------------------------- Apple ID dylib
+def build_appleid(libdir):
+    sdk = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
+    w = WORK / 'appleid'
+    w.mkdir(parents=True, exist_ok=True)
+    tbd = w / 'libMobileGestalt.tbd'
+    tbd.write_text("""--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64e-ios ]
+install-name: '/usr/lib/libMobileGestalt.dylib'
+current-version: 1
+compatibility-version: 1
+exports:
+  - targets: [ arm64e-ios ]
+    symbols: [ _MGCopyAnswer ]
+...
+""")
+    out = w / 'libFuxiAppleID.dylib'
+    run(['xcrun', 'clang++', '-target', 'arm64e-apple-ios17.0', '-isysroot', sdk,
+         '-dynamiclib', '-O2', '-g0', '-Wall', '-Wextra', '-fobjc-arc',
+         '-Wl,-not_for_dyld_shared_cache', '-install_name', '/usr/lib/libFuxiAppleID.dylib',
+         DEVICE / 'package' / 'FuxiAppleID.mm', tbd,
+         '-framework', 'Foundation', '-framework', 'Security', '-o', out])
+    run(['codesign', '--force', '--sign', '-', '--pagesize', '4096',
+         '--identifier', 'org.unixnu.fuxi.appleid', out])
+    shutil.copy2(out, libdir / 'libFuxiAppleID.dylib')
+    print('built libFuxiAppleID.dylib')
+
+
+# ---------------------------------------------------------------- camera V57 plists
+def add_camera_v57(mp):
+    src = mp / 'System/Library/PrivateFrameworks/CMCapture.framework/V57'
+    if not src.is_dir():
+        raise SystemExit('CMCapture V57 directory not found in OS dmg')
+    out = WORK / 'camera-v57'
+    shutil.rmtree(out, ignore_errors=True)
+    run([sys.executable, DEVICE / 'scripts' / 'sanitize-camera-v57.py',
+         '--source', src, '--output', out])
+    add_dir('camera-v57', out)
+    print('added camera-v57')
+
+
+# ---------------------------------------------------------------- Bluetooth userspace + firmware
+def add_bluetooth(mp):
+    bt = DEVICE / 'drivers' / 'QcaBluetooth'
+    btroot = WORK / 'bluetooth'
+    shutil.rmtree(btroot, ignore_errors=True)
+    run([sys.executable, bt / 'tools' / 'build-userland.py', btroot / 'userland',
+         '--bluetoothd', mp / 'usr' / 'sbin' / 'bluetoothd', '--os', 'ios27'])
+    fw = WORK / 'bt-firmware'
+    shutil.rmtree(fw, ignore_errors=True)
+    run([sys.executable, DEVICE / 'scripts' / 'stage-bluetooth-firmware.py', fw, '--fetch'])
+    return btroot / 'userland', fw
+
+
+# ---------------------------------------------------------------- main
 def main():
     # sensors pack (decrypted from the repo with the Actions secret key)
     pack_key = os.environ.get('FUXI_SENSOR_PACK_KEY', '').strip()
@@ -140,7 +214,49 @@ def main():
 
     # NativeMetal GPU driver
     if os.environ.get('SKIP_NATIVEMETAL') != '1':
-        build_native_metal()
+        try:
+            build_native_metal()
+        except Exception as e:  # keep going with the remaining extras
+            print('WARN NativeMetal failed:', e, flush=True)
+
+    # Apple ID dylib (libMobileGestalt.tbd stub)
+    libdir = WORK / 'bluetooth-lib'
+    libdir.mkdir(parents=True, exist_ok=True)
+    try:
+        build_appleid(libdir)
+    except Exception as e:
+        print('WARN AppleID failed:', e, flush=True)
+
+    # OS-root dependent extras: camera V57 plists + Bluetooth runtime
+    mp = None
+    bt_lib_added = False
+    try:
+        mp = mount_os_root()
+        try:
+            add_camera_v57(mp)
+        except Exception as e:
+            print('WARN camera-v57 failed:', e, flush=True)
+        try:
+            userland, fw = add_bluetooth(mp)
+            add_dir('bluetooth-bin', userland / 'bin')
+            for f in (userland / 'lib').iterdir():
+                if f.is_file():
+                    shutil.copy2(f, libdir / f.name)
+            add_dir('bluetooth-lib', libdir)
+            bt_lib_added = True
+            fwq = fw / 'firmware' / 'qca'
+            if fwq.is_dir():
+                add_dir('firmware/qca', fwq)
+            print('added bluetooth-bin/bluetooth-lib/firmware/qca')
+        except Exception as e:
+            print('WARN Bluetooth failed:', e, flush=True)
+    except Exception as e:
+        print('WARN OS dmg mount failed:', e, flush=True)
+    finally:
+        if mp is not None:
+            detach_os_root(mp)
+    if not bt_lib_added and libdir.exists() and any(libdir.iterdir()):
+        add_dir('bluetooth-lib', libdir)
 
     # recompute owner trust from the final addon (same logic as build-fuxi-gpu-addon.py)
     runtime = load_module('unixnu_build_boot_runtime', UNIXNU / 'scripts' / 'build-boot-runtime.py')
