@@ -1049,6 +1049,35 @@ compile_cpp(support, OUT / 'LegacyDisplaySupport27.o')
 compile_cpp(keystore_source, OUT / 'KeyStoreProbe.o')
 compile_cpp(thermal_probe_source, OUT / 'ThermalProbe.o', extra=['-I', str(DEVICE / 'package')])
 compile_cpp(cpufreq_probe_source, OUT / 'CpuFreqProbe.o', extra=['-I', str(DEVICE / 'package')])
+
+# fuxi: QcaBluetooth WCN7850 driver (BluetoothProbe + GENI transport objects), guarded so a
+# failure leaves the rest of the kernel build intact.
+bt_objects = []
+try:
+    BLUETOOTH = DEVICE / 'drivers/QcaBluetooth'
+    compile_cpp(DEVICE / 'package/BluetoothProbe.cpp', OUT / 'BluetoothProbe.o',
+                extra=['-I', str(DEVICE / 'package'), '-I', str(BLUETOOTH / 'include'),
+                       '-I', str(ROOT / 'kits/Sm8550Platform')])
+    bt_objects.append(OUT / 'BluetoothProbe.o')
+    _bt_rec = json.loads((ROOT / 'build/sheng-source-storage/BootDiagExport.command.json').read_text())
+    _bt_bsd = (ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/bsd/DEVELOPMENT/kern_exec.o.json').read_text()
+    _bt_cwd = Path(json.loads('[' + _bt_bsd.strip().rstrip(',') + ']')[0]['directory'])
+    _bt_cc = list(_bt_rec)
+    _bt_cc[_bt_cc.index('-xc') + 1] = str(DEVICE / 'package/BluetoothFirmware.c')
+    _bt_cc[_bt_cc.index('-o') + 1] = str(OUT / 'BluetoothFirmware.o')
+    if '-MF' in _bt_cc:
+        _bt_cc[_bt_cc.index('-MF') + 1] = str((OUT / 'BluetoothFirmware.o').with_suffix('.d'))
+    _bt_cc += ['-I' + str(DEVICE / 'package')]
+    subprocess.run(_bt_cc, cwd=_bt_cwd, check=True)
+    bt_objects.append(OUT / 'BluetoothFirmware.o')
+    _bt_out = subprocess.check_output(
+        ['python3', str(ROOT / 'scripts/build-qca-bluetooth.py'), str(BLUETOOTH),
+         str(OUT / 'qca-bluetooth'), '--tree', str(ROOT)], text=True)
+    bt_objects.extend(Path(line.split(' ', 1)[1]) for line in _bt_out.splitlines() if line.startswith('OBJ '))
+    print('Bluetooth: built', len(bt_objects), 'objects')
+except Exception as _bt_err:
+    print('WARN Bluetooth kernel build failed:', _bt_err)
+    bt_objects = []
 compile_cpp(gpu_probe_source, OUT / 'GpuPowerProbe.o', extra=[
     '-I', str(DEVICE / 'package'),
     '-I', str(ROOT / 'drivers/Adreno740'),
@@ -1307,6 +1336,7 @@ archive = OUT / 'libNativeLegacyDisplay.late.a'
 archive.unlink(missing_ok=True)
 run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'original-addresses.o',
      OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', OUT / 'ThermalProbe.o', OUT / 'CpuFreqProbe.o',
+     *bt_objects,
      OUT / 'GpuPowerProbe.o', gop_late, OUT / 'KeyStoreProbe.o', keyevents_late,
      aes_late, AES_OUT / 'aes-bindings.o', AES_OUT / 'aes-addresses.o', AES_OUT / 'SoftwareAesProbe.o',
      usb_late, USB_OUT / 'usb-bindings.o', USB_OUT / 'usb-addresses.o', USB_OUT / 'UsbProbe.o'])
