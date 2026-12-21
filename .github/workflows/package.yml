@@ -26,8 +26,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: package-${{ github.ref }}
-  cancel-in-progress: true
+  group: package-${{ github.ref }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   package:
