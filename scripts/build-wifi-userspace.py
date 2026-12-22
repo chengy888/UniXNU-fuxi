@@ -141,23 +141,37 @@ def main():
     if not macos and (DEVICE / 'package/fuxi-logdump.m').is_file():
         sdk = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
         logdump_bin = out / 'bin/fuxi-logdump'
+        src = DEVICE / 'package'
         subprocess.run([
             'xcrun', 'clang',
             '-target', 'arm64e-apple-ios27.0',
             '-isysroot', sdk,
-            '-O2', '-g0', '-fobjc-arc',
+            '-O2', '-g0', '-Wall', '-fobjc-arc',
+            '-I', str(src),
+            str(src / 'fuxi-logdump.m'),
+            str(src / 'fuxi-sensord.m'),
+            str(src / 'FuxiShaderCacheCheck.m'),
+            str(src / 'SensorsCompass.c'),
+            str(src / 'SensorsFixed.c'),
             '-framework', 'Foundation',
-            str(DEVICE / 'package/fuxi-logdump.m'),
+            '-framework', 'IOKit',
+            '-weak_framework', 'Metal',
             '-o', str(logdump_bin),
         ], check=True)
         logdump_bin.chmod(0o755)
         logdump_ent = out / 'logdump-entitlements.plist'
         logdump_ent.write_bytes(plistlib.dumps({
             'com.apple.private.security.no-container': True,
-            'platform-application': True,
+            'com.apple.private.logging.admin': True,
             'com.apple.private.logging.diagnostic': True,
-            'com.apple.diagnosticd.diagnostic': True,
             'com.apple.private.logging.stream': True,
+            'com.apple.logging.local-store': True,
+            'com.apple.private.hid.client.event-dispatch': True,
+            'com.apple.private.hid.client.event-monitor': True,
+            'com.apple.private.hid.client.service-protected': True,
+            'com.apple.private.hid.client.admin': True,
+            'com.apple.locationd.simulation': True,
+            'com.apple.security.iokit-user-client-class': ['FuxiSpuClient'],
         }))
         subprocess.run([
             'codesign', '--force', '--sign', '-', '--pagesize', '4096',
