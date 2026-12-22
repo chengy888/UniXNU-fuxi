@@ -31,8 +31,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: package-${{ github.ref }}-${{ inputs.runner || 'macos-26' }}
-  cancel-in-progress: true
+  group: package-${{ github.ref }}-${{ inputs.runner || 'macos-26' }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   package:
@@ -134,7 +134,7 @@ jobs:
               raise SystemExit('Set repository secret FUXI_A740_ZAP_MBN_B64 to the base64-encoded Xiaomi 13 a740_zap.mbn.')
           blob = base64.b64decode(raw_b64)
           expected_bytes = 12088
-          expected_sha = '4d6dc27cd353e5833e18c7566e0d7f8d91e2357eb99dac1ff4915d7a581ed587'
+          expected_sha = 'c6e6297e05dd3e97d65fa230d9a19064a6a387fec9628246ef819ff480efa282'
           actual_sha = hashlib.sha256(blob).hexdigest()
           if len(blob) != expected_bytes or actual_sha != expected_sha:
               raise SystemExit(f'FUXI_A740_ZAP_MBN_B64 mismatch: got {len(blob)} bytes sha256={actual_sha}, want {expected_bytes} bytes sha256={expected_sha}')
@@ -224,6 +224,44 @@ jobs:
             --os-bt-dir "../UniXNU/out/fuxi/${{ inputs.os }}/fuxi/os-bt" \
             --appleid \
             "${extra[@]}"
+      - name: sensors pack (decrypt into gpuaddon + owner trust)
+        if: ${{ !inputs.root_image_only }}
+        working-directory: UniXNU-fuxi
+        env:
+          FUXI_SENSOR_PACK_KEY: ${{ secrets.FUXI_SENSOR_PACK_KEY }}
+        run: |
+          python3 -m pip install --quiet --break-system-packages pynacl
+          python3 - <<'PY'
+          import base64, os
+          from pathlib import Path
+          from nacl.secret import SecretBox
+          key = os.environ.get('FUXI_SENSOR_PACK_KEY', '').strip()
+          if not key:
+              raise SystemExit('missing FUXI_SENSOR_PACK_KEY secret')
+          enc = Path('firmware/sensors/pack.bin.enc').read_bytes()
+          raw = SecretBox(base64.b64decode(key)).decrypt(enc)
+          d = Path(os.environ['RUNNER_TEMP']) / 'sensors'
+          d.mkdir(parents=True, exist_ok=True)
+          (d / 'pack.bin').write_bytes(raw)
+          print('decrypted sensors/pack.bin', len(raw), 'bytes')
+          PY
+          python3 ../UniXNU/scripts/addon-add-dir.py "$RUNNER_TEMP/gpuaddon.bin" "$RUNNER_TEMP/gpuaddon.tmp" sensors "$RUNNER_TEMP/sensors"
+          mv "$RUNNER_TEMP/gpuaddon.tmp" "$RUNNER_TEMP/gpuaddon.bin"
+          python3 - <<'PY'
+          import importlib.util, os, subprocess, sys
+          from pathlib import Path
+          unixnu = Path('../UniXNU').resolve()
+          tmp = Path(os.environ['RUNNER_TEMP'])
+          spec = importlib.util.spec_from_file_location('brt', unixnu/'scripts'/'build-boot-runtime.py')
+          mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+          hashes = mod.addon_hashes(tmp/'gpuaddon.bin', tmp/'addon-hashes')
+          if not hashes:
+              raise SystemExit('no CDHashes after sensor pack')
+          subprocess.run([sys.executable, str(unixnu/'scripts'/'trust-append-module.py'),
+                          str(tmp/'apple-trust.bundle'), str(tmp/'owner-trust.new.bundle'), *hashes], check=True)
+          os.replace(tmp/'owner-trust.new.bundle', tmp/'owner-trust.bundle')
+          print('owner trust rebuilt with', len(hashes), 'hashes')
+          PY
       - name: check rust metal bridge output
         id: bridge-output
         if: always() && !inputs.root_image_only && steps.bridge-cache.outputs.cache-hit != 'true'

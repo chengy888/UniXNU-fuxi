@@ -16,7 +16,7 @@ from kernel_target import TRIPLE
 # Xiaomi 13 (fuxi) production Xiaomi SecureBoot-signed ZAP ELF
 # (from modem / /vendor/firmware_mnt/image/a740_zap.mdt + .b00/.b01/.b02; supplied out-of-band via FUXI_A740_ZAP_MBN).
 FUXI_ZAP_BYTES = 12088
-FUXI_ZAP_SHA256 = '4d6dc27cd353e5833e18c7566e0d7f8d91e2357eb99dac1ff4915d7a581ed587'
+FUXI_ZAP_SHA256 = 'c6e6297e05dd3e97d65fa230d9a19064a6a387fec9628246ef819ff480efa282'
 
 c_recipe = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/bsd/DEVELOPMENT/bsd_init.o.json').read_text().strip().rstrip(','))
 cxx_recipe = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json').read_text().strip().rstrip(','))
