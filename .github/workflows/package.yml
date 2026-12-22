@@ -224,7 +224,7 @@ jobs:
             --os-bt-dir "../UniXNU/out/fuxi/${{ inputs.os }}/fuxi/os-bt" \
             --appleid \
             "${extra[@]}"
-      - name: sensors pack (decrypt into gpuaddon + owner trust)
+      - name: sensors pack (decrypt into gpuaddon)
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
         env:
@@ -247,21 +247,7 @@ jobs:
           PY
           python3 ../UniXNU/scripts/addon-add-dir.py "$RUNNER_TEMP/gpuaddon.bin" "$RUNNER_TEMP/gpuaddon.tmp" sensors "$RUNNER_TEMP/sensors"
           mv "$RUNNER_TEMP/gpuaddon.tmp" "$RUNNER_TEMP/gpuaddon.bin"
-          python3 - <<'PY'
-          import importlib.util, os, subprocess, sys
-          from pathlib import Path
-          unixnu = Path('../UniXNU').resolve()
-          tmp = Path(os.environ['RUNNER_TEMP'])
-          spec = importlib.util.spec_from_file_location('brt', unixnu/'scripts'/'build-boot-runtime.py')
-          mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
-          hashes = mod.addon_hashes(tmp/'gpuaddon.bin', tmp/'addon-hashes')
-          if not hashes:
-              raise SystemExit('no CDHashes after sensor pack')
-          subprocess.run([sys.executable, str(unixnu/'scripts'/'trust-append-module.py'),
-                          str(tmp/'apple-trust.bundle'), str(tmp/'owner-trust.new.bundle'), *hashes], check=True)
-          os.replace(tmp/'owner-trust.new.bundle', tmp/'owner-trust.bundle')
-          print('owner trust rebuilt with', len(hashes), 'hashes')
-          PY
+          echo "sensors/pack.bin added to gpuaddon (data-only, owner trust unchanged)"
       - name: check rust metal bridge output
         id: bridge-output
         if: always() && !inputs.root_image_only && steps.bridge-cache.outputs.cache-hit != 'true'
