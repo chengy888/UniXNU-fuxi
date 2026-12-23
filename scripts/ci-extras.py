@@ -250,6 +250,15 @@ def main():
             print('added bluetooth-bin/bluetooth-lib/firmware/qca')
         except Exception as e:
             print('WARN Bluetooth failed:', e, flush=True)
+        try:
+            asout = WORK / 'appsync'
+            shutil.rmtree(asout, ignore_errors=True)
+            run([sys.executable, DEVICE / 'scripts' / 'build-appsync.py', '--unixnu', UNIXNU,
+                 '--os-root', mp, '--output', asout])
+            add_dir('appsync', asout)
+            print('added appsync')
+        except Exception as e:
+            print('WARN AppSync failed:', e, flush=True)
     except Exception as e:
         print('WARN OS dmg mount failed:', e, flush=True)
     finally:
