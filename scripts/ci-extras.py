@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """fuxi CI extras: add NativeMetal GPU, fuxi-sensord sensor pack, camera HAL, audio HAL,
 Apple ID dylib, camera V57 plists and Bluetooth runtime services to the gpuaddon + owner trust.
 Runs AFTER the 'root policies' step (OS DMG decrypted) and BEFORE the 'package' step."""
@@ -106,7 +106,7 @@ def mount_os_root():
     ipsw = UNIXNU / 'out' / 'ipsw'
     dmgs = sorted(ipsw.glob('*/*.dmg'), key=lambda p: p.stat().st_size, reverse=True)
     if not dmgs:
-        raise SystemExit('no OS dmg under out/ipsw')
+        raise RuntimeError('no OS dmg under out/ipsw')
     dmg = dmgs[0]
     print('mounting OS dmg', dmg, flush=True)
     mp = WORK / 'osroot'
@@ -154,7 +154,7 @@ exports:
 def add_camera_v57(mp):
     src = mp / 'System/Library/PrivateFrameworks/CMCapture.framework/V57'
     if not src.is_dir():
-        raise SystemExit('CMCapture V57 directory not found in OS dmg')
+        raise RuntimeError('CMCapture V57 directory not found in OS dmg')
     out = WORK / 'camera-v57'
     shutil.rmtree(out, ignore_errors=True)
     run([sys.executable, DEVICE / 'scripts' / 'sanitize-camera-v57.py',
