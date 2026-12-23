@@ -104,7 +104,7 @@ volume = "FUXIESP"
 size_mib = 160
 loader = "firmware"
 title = "UniXNU"
-panic_screen = true
+panic_screen = false  # fuxi: 41-patch layout leaves 0xa30 bytes; the 0xa37-byte panic screen no longer fits
 text_fixups = [
   # fuxi round 61: VirtualAudio (24A446) fails the built-in speaker route with "HAL Speaker Protection is missing" because this board has
   # no closed-loop speaker protection (no Thiele-Small data, no AOP). The check result's branch to the failure is removed in the three
