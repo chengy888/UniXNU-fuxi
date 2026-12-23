@@ -45,8 +45,7 @@ jobs:
           submodules: recursive
       - uses: actions/checkout@v4
         with:
-          repository: Mrioosts/UniXNU
-          ref: e6363b89b1dfa90770da61033a337e2fd5e81680
+          repository: Kerfand/UniXNU
           path: UniXNU
           submodules: recursive
       - name: emit the configured /baseband ADT node (fuxi baseband step 1)
