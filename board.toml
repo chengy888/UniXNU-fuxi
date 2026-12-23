@@ -136,7 +136,6 @@ text_fixups = [
   "dyld_shared_cache_arm64e.01,416f058,21020054,11000014",
 ]
 kernel_args = [
-  "debug=0x14e",
   "use_contiguous_hint=0",
   "kt_fixed_zones=120",
   "-no_slto_panic",
@@ -185,6 +184,7 @@ kernel_args = [
   "gpu-addon=1",
   # "usb=1",
   "usb=1",
+  "appsync=1",
   # "qcom-usb-ctl=1",
   "fuxi-touch=4",
   "offline-hid-input=1",
