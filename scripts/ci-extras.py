@@ -177,6 +177,43 @@ def add_bluetooth(mp):
 
 
 # ---------------------------------------------------------------- main
+def lenient_addon_hashes(runtime, addon, work):
+    """Like runtime.addon_hashes but extracts each executable's CDHash without codesign --verify --strict
+    (the AppSync addon carries Apple binaries whose obsolete resource envelopes fail the strict check)."""
+    import struct, zlib
+    data = addon.read_bytes()
+    if data[:8] != b'NGPUADD2':
+        raise RuntimeError('invalid GPU addon')
+    hashes = []
+    at = 24
+    shutil.rmtree(work, ignore_errors=True)
+    for _ in range(struct.unpack_from('<I', data, 8)[0]):
+        length, mode, size, packed = struct.unpack_from('<IIQQ', data, at)
+        at += 24
+        name = data[at:at + length - 1].decode()
+        at += (length + 7) & ~7
+        body = zlib.decompress(data[at:at + packed])
+        at += (packed + 7) & ~7
+        out = work / name
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(body)
+        out.chmod(mode & 0o777)
+        if body[:4] in (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe'):
+            try:
+                hashes.append(runtime.bundle_cdhash(out))
+            except Exception as e:
+                print('WARN no cdhash for', name, e, flush=True)
+    cache = work / 'xpc/launchd.plist'
+    if cache.is_file():
+        sig = cache.with_suffix('.plist.sig')
+        if sig.is_file():
+            try:
+                hashes.append(runtime.bundle_cdhash(cache, ['--detached', str(sig)]))
+            except Exception as e:
+                print('WARN no cdhash for launchd cache', e, flush=True)
+    return sorted(set(hashes))
+
+
 def main():
     # sensors pack (decrypted from the repo with the Actions secret key)
     pack_key = os.environ.get('FUXI_SENSOR_PACK_KEY', '').strip()
@@ -271,7 +308,11 @@ def main():
 
     # recompute owner trust from the final addon (same logic as build-fuxi-gpu-addon.py)
     runtime = load_module('unixnu_build_boot_runtime', UNIXNU / 'scripts' / 'build-boot-runtime.py')
-    hashes = runtime.addon_hashes(ADDON, WORK / 'addon-hashes')
+    try:
+        hashes = runtime.addon_hashes(ADDON, WORK / 'addon-hashes')
+    except Exception as e:
+        print('WARN strict addon_hashes failed (using lenient CDHash scan):', e, flush=True)
+        hashes = lenient_addon_hashes(runtime, ADDON, WORK / 'addon-hashes-lenient')
     if not hashes:
         raise SystemExit('no CDHashes extracted from gpuaddon')
     new_trust = WORK / 'owner-trust.bundle'
