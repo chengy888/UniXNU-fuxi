@@ -255,6 +255,8 @@ def main():
             shutil.rmtree(asout, ignore_errors=True)
             run([sys.executable, DEVICE / 'scripts' / 'build-appsync.py', '--unixnu', UNIXNU,
                  '--os-root', mp, '--output', asout])
+            for _pl in [x for x in asout.rglob('PlugIns') if x.is_dir()]:
+                shutil.rmtree(_pl, ignore_errors=True)
             add_dir('appsync', asout)
             print('added appsync')
         except Exception as e:
