@@ -1,4 +1,4 @@
-﻿--- a/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
 @@ -8742,6 +8742,42 @@
  		}
