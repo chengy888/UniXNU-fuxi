@@ -1,16 +1,6 @@
---- a/bsd/kern/kern_exec.c
+﻿--- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -8602,5 +8602,9 @@
- }
- volatile int native_audio_hal_stage = -1;
- volatile int native_audio_hal_status = -1;
-+volatile int native_appsync_lib_stage = -1;
-+volatile int native_appsync_lib_status = -1;
-+volatile int native_appsync_sb_stage = -1;
-+volatile int native_appsync_sb_status = -1;
- static void
- native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
-@@ -8742,6 +8746,46 @@
+@@ -8742,6 +8742,42 @@
  		}
  		printf("[bluetooth-runtime] library=%d/%d executables=%d/%d\n", bt_lib_stage, bt_lib_status, bt_bin_stage, bt_bin_status);
  	}
@@ -24,8 +14,6 @@
 +		native_gpu_addon_mount(p, scratch, 0x600, as_lib_source, sizeof(as_lib_source),
 +		    as_lib_point, sizeof(as_lib_point), "/usr/lib/dyld", "/usr/lib/UniXNUAppSync.dylib",
 +		    &as_lib_stage, &as_lib_status);
-+		native_appsync_lib_stage = as_lib_stage;
-+		native_appsync_lib_status = as_lib_status;
 +		if (as_lib_stage == 5 && !as_lib_status) {
 +			static const char as_exec_source[] = "/private/var/ngpu/appsync/libexec", as_exec_point[] = "/usr/libexec";
 +			static const char as_helper_source[] = "/private/var/ngpu/appsync/helper";
@@ -47,8 +35,6 @@
 +			native_gpu_addon_mount(p, scratch, 0x600, as_sb_source, sizeof(as_sb_source),
 +			    as_sb_point, sizeof(as_sb_point), "/System/Library/CoreServices/SystemVersion.plist",
 +			    "/System/Library/CoreServices/SpringBoard.app/UniXNUAppSync.runtime", &as_sb_stage, &as_sb_status);
-+			native_appsync_sb_stage = as_sb_stage;
-+			native_appsync_sb_status = as_sb_status;
 +			printf("[appsync-runtime] installd=%d/%d helper=%d/%d SpringBoard=%d/%d\n",
 +			    as_exec_stage, as_exec_status, as_helper_stage, as_helper_status, as_sb_stage, as_sb_status);
 +		}
