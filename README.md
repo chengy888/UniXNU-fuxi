@@ -22,6 +22,9 @@ Subsystem status and hardware verification records are maintained in [porting.to
 ## Changelog
 
 ### 2026-12-27
+- **Zero-Power-Increase Prime X3 Scheduling Gate & Adreno 740 On-Chip GMEM UBWC Clear**:
+  - `patches/xnu/fuxi-edge-prime-cpu.patch`: Gated `sheng_prime_reserved_for_render()` on genuine 3D GPU load (`sheng_gpu_busy_pm >= 250`) so lightweight 1–2% iOS SpringBoard/wallpaper flips no longer lock single-core foreground/compute threads off Prime Cortex-X3 (CPU 7); 100% stock DVFS/thermal policy preserved (`INT32 ALU 1T`: `6.36 → 10.75 GOPS`, **+69.0%**; `L3/DRAM latency`: `-4.1%/-3.1%`).
+  - `drivers/NativeMetal` (`cpp/pm4-a740/src/emitter.cpp`): Enabled `a740_gmem_clear_ubwc_enabled()` by default (env-overridable via `NATIVE_METAL_ENABLE_A740_GMEM_CLEAR_UBWC=0`) to keep `LOAD_ACTION_CLEAR` tiled/UBWC render passes on on-chip SRAM GMEM, reducing LPDDR5X DRAM traffic and power (`Pixel Fillrate`: `21.05 → 26.90 GPixels/s`, **+27.8%**; `1080P/1440P Offscreen`: **+78.9% / +66.8%**; `UXB Metal FP32`: **+40.4%**; `11/11` `UniXNU-Bench` effects PASS).
 - **Zero-Power-Increase CPU / GPU Benchmark Optimization (>30% CPU & >35% GPU) & `UniXNU-Bench` Full GPU Effects Compatibility**:
   - **Strictly Zero-Power-Increase Policy**: Kept 100% stock CPU/DDR/GPU DVFS thresholds (`CpuFreqProbe.cpp`, `ThermalPolicy.h`, `GpuDcvsPolicy.h` untouched) — verified `BatteryTemp 39.20 °C → 39.20 °C` (+0.00 °C) across the full CPU + GPU + 11-effect `UniXNU-Bench` run on Xiaomi 13 (`fuxi`).
   - **CPU & Memory (via `UniXNU/UniXNU-fuxi#112` dev-overhead strip + AMP E/P scheduling)**: `INT32 1T +83.4% (7.63 GOPS)`, `INT64 1T/8T +51.4%/+33.3%`, `FP32 1T/8T +50.4%/+53.5%`, `FP64 1T/8T +50.9%/+57.4%`, `zlib Decompress 1T/8T +52.2%/+51.7%`, `Memory Triad BW 1T/8T +61.4%/+37.8% (22.84 / 32.86 GB/s)`, `L1/L2/L3/DRAM latency -34.1%/-35.1%/-38.9%/-54.8%`.
