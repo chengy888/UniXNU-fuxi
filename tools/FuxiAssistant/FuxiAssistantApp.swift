@@ -419,7 +419,7 @@ final class FuxiAssistantModel: ObservableObject {
 
             // 3. Write /private/var/db/unixnu-auth/nac_signer.conf on device
             let conf = "endpoint=127.0.0.1:\(relayPort)\nnonce=\(nonce)\nenabled=1\n"
-            _ = try await runSSH(command: "mkdir -p /private/var/db/unixnu-auth")
+            await ensureRemoteDir("/private/var/db/unixnu-auth")
             try await uploadFileToDevice(
                 data: Data(conf.utf8),
                 remotePath: "/private/var/db/unixnu-auth/nac_signer.conf",
@@ -517,6 +517,13 @@ final class FuxiAssistantModel: ObservableObject {
 
     // MARK: - Upload Helpers & Importers
 
+    private func ensureRemoteDir(_ path: String) async {
+        // fuxi-sh `mkdir -p` calls mkdir("/private") on read-only rootfs and fails with EROFS;
+        // create the target directory directly without -p and ignore EEXIST.
+        let escapedPath = path.replacingOccurrences(of: "'", with: "'\\''")
+        _ = try? await runSSH(command: "mkdir '\(escapedPath)'", timeout: 6.0)
+    }
+
     private func uploadFileToDevice(data: Data, remotePath: String, mode: String) async throws {
         // Transfer raw binary via stdin to fuxi-sh built-in `cat > <remotePath>`
         let escapedPath = remotePath.replacingOccurrences(of: "'", with: "'\\''")
@@ -533,7 +540,8 @@ final class FuxiAssistantModel: ObservableObject {
         defer { isBusy = false }
 
         do {
-            _ = try await runSSH(command: "mkdir -p /private/var/db/unixnu-auth/fairplay")
+            await ensureRemoteDir("/private/var/db/unixnu-auth")
+            await ensureRemoteDir("/private/var/db/unixnu-auth/fairplay")
             _ = try await runSSH(command: "chmod 0700 /private/var/db/unixnu-auth/fairplay")
             var imported = 0
             for url in selectedFairPlayFiles {
@@ -561,7 +569,7 @@ final class FuxiAssistantModel: ObservableObject {
         defer { isBusy = false }
 
         do {
-            _ = try await runSSH(command: "mkdir -p /private/var/db/unixnu-auth")
+            await ensureRemoteDir("/private/var/db/unixnu-auth")
             if let p12URL = selectedApnsP12 {
                 let data = try Data(contentsOf: p12URL)
                 try await uploadFileToDevice(data: data, remotePath: "/private/var/db/unixnu-auth/apns_identity.p12", mode: "0600")
