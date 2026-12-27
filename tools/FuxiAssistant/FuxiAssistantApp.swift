@@ -341,25 +341,47 @@ final class FuxiAssistantModel: ObservableObject {
             guard let relayBin = resourceURL("macos_nac_relay") else {
                 throw ShellError.missingResource("macos_nac_relay")
             }
+
+            // Clean up any stale macos_nac_relay from a previous session
+            if isLocalPortListening(relayPort) {
+                let pkill = Process()
+                pkill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+                pkill.arguments = ["-x", "macos_nac_relay"]
+                try? pkill.run()
+                pkill.waitUntilExit()
+                try await Task.sleep(nanoseconds: 200_000_000)
+            }
+
+            // If 19836 is still occupied by another service, pick a free local port automatically
+            var chosenPort = 19836
+            while isLocalPortListening(chosenPort) && chosenPort < 19860 {
+                chosenPort += 1
+            }
+            relayPort = chosenPort
+
             let nonce = randomNonce(length: 32)
             relayNonce = nonce
 
             // 1. Start local macos_nac_relay
             let rp = Process()
+            let rpErrPipe = Pipe()
             rp.executableURL = relayBin
             rp.arguments = ["--bind", "127.0.0.1", "--port", "\(relayPort)", "--nonce", nonce]
             rp.standardOutput = Pipe()
-            rp.standardError = Pipe()
+            rp.standardError = rpErrPipe
             try rp.run()
             relayProcess = rp
             try await Task.sleep(nanoseconds: 350_000_000)
             guard rp.isRunning else {
-                throw ShellError.nonZero(rp.terminationStatus, "本机 macos_nac_relay 启动失败")
+                let errDetail = String(data: rpErrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                throw ShellError.nonZero(rp.terminationStatus, errDetail.isEmpty ? "本机 macos_nac_relay 启动失败" : errDetail)
             }
             log("本机 Apple ID 中继已启动 (127.0.0.1:\(relayPort))")
 
             // 2. Start SSH reverse tunnel
             let tp = Process()
+            let tpErrPipe = Pipe()
             tp.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
             tp.arguments = [
                 "-N",
@@ -382,14 +404,16 @@ final class FuxiAssistantModel: ObservableObject {
             tp.environment = env
             tp.standardInput = FileHandle.nullDevice
             tp.standardOutput = Pipe()
-            tp.standardError = Pipe()
+            tp.standardError = tpErrPipe
             try tp.run()
             tunnelProcess = tp
-            try await Task.sleep(nanoseconds: 600_000_000)
+            try await Task.sleep(nanoseconds: 700_000_000)
             guard tp.isRunning else {
                 rp.terminate()
                 relayProcess = nil
-                throw ShellError.nonZero(tp.terminationStatus, "SSH 反向隧道建立失败")
+                let errDetail = String(data: tpErrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                throw ShellError.nonZero(tp.terminationStatus, errDetail.isEmpty ? "SSH 反向隧道建立失败" : errDetail)
             }
             log("SSH 反向隧道已打通 (手机:\(relayPort) -> Mac:\(relayPort))")
 
