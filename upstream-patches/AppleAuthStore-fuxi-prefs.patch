@@ -1,0 +1,57 @@
+diff --git a/compat/AppleAuthStoreCompat.mm b/compat/AppleAuthStoreCompat.mm
+index 51860c7..c129f82 100644
+--- a/compat/AppleAuthStoreCompat.mm
++++ b/compat/AppleAuthStoreCompat.mm
+@@ -10218,6 +10218,13 @@ static BOOL hook_kb_import_legacy(id self, SEL _cmd, id data, NSError *__autorel
+ 					rw_log("unixnu_auth[%s]: AAAbsintheSigner bridge unavailable/timeout -> orig fallback (in_len=%zu)\n",
+ 					    g_proc, in_len);
+ 				}
++				NSData *sapdSig = unixnu_sapd_absinthe_sign(bodyCopy);
++				if (sapdSig != nil && sapdSig.length > 0u) {
++					rw_aa_login_diag_append("AAAbsintheSapd", "absinthe_sign",
++					    1L, (long)in_len, (int)sapdSig.length);
++					cb(sapdSig, nil);
++					return;
++				}
+ 				if (orig_fn != NULL) {
+ 					orig_fn(self, _cmd, bodyCopy, cb);
+ 				} else {
+@@ -10228,13 +10235,18 @@ static BOOL hook_kb_import_legacy(id self, SEL _cmd, id data, NSError *__autorel
+ 		return;
+ 	}
+ 
+-	if (rw_aa_absinthe_signer_should_skip_local(g_proc, rw_anisette_configured_url() != nil,
+-	        completion != nil, conf.bridge_enabled)) {
++	if (rw_proc_wants_nac_signer_hooks(g_proc) &&
++	    rw_anisette_configured_url() != nil && completion != nil &&
++	    !conf.bridge_enabled) {
+ 		void (^cb)(NSData *, NSError *) = [completion copy];
+ 		NSData *bodyCopy = [data isKindOfClass:[NSData class]] ? [data copy] : [NSData data];
+ 		dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+ 			@autoreleasepool {
+ 				NSData *sapdSig = unixnu_sapd_absinthe_sign(bodyCopy);
++				rw_aa_login_diag_append("AAAbsintheSapd", "absinthe_sign",
++				    (sapdSig != nil && sapdSig.length > 0u) ? 1L : 0L,
++				    (long)in_len,
++				    sapdSig != nil ? (int)sapdSig.length : 0);
+ 				cb(sapdSig, nil);
+ 			}
+ 		});
+@@ -10282,7 +10294,7 @@ static BOOL hook_kb_import_legacy(id self, SEL _cmd, id data, NSError *__autorel
+ 	if (rw_proc_wants_nac_signer_hooks(g_proc)) {
+ 		rw_nac_signer_conf_t nac_conf;
+ 		rw_read_cached_nac_conf(&nac_conf);
+-		nac_bridge_active = nac_conf.bridge_enabled;
++		nac_bridge_active = nac_conf.bridge_enabled || rw_sapd_probe_ready();
+ 	}
+ 	if (rw_aa_should_skip_absinthe_ex(rw_anisette_configured_url() != nil, completion != nil, nac_bridge_active)) {
+ 		if (__atomic_fetch_add(&g_aa_absinthe_log_cnt, 1, __ATOMIC_RELAXED) < 4) {
+@@ -15992,6 +16004,8 @@ typedef id (*rw_ckp_init_id_type_fn_t)(__attribute__((ns_consumed)) id, SEL, NSS
+ 		g_needs_kc_compat = true;
+ 		install_akd_kc_hooks();
+ 		rw_install_all_objc_hooks();
++		(void)dlopen("/usr/lib/libhakios-passcode.dylib", RTLD_NOW | RTLD_GLOBAL);
++		(void)dlopen("/usr/lib/libfuxi-display-wake.dylib", RTLD_NOW | RTLD_GLOBAL);
+ 		if (rw_store_should_log_boot_banner(false, false, g_store_verbose)) {
+ 			rw_format_boot_hooks(hooks_buf, sizeof(hooks_buf));
+ 			rw_log("unixnu_auth[Preferences]: loaded (aa_anisette_only=1 hooks=%s)\n", hooks_buf);
