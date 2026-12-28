@@ -371,6 +371,8 @@ uint32_t native_gpu_gx[8];   // vote status, fw error, oob ack polls, gx before,
 // [10] load-pause transitions, [11] load-resume transitions.
 volatile uint32_t native_gpu_ifpc[12];
 extern volatile uint32_t sheng_bright_save __attribute__((weak_import));
+extern volatile uint32_t fuxi_extreme_thermal __attribute__((weak_import));
+extern volatile uint32_t fuxi_extreme_perf __attribute__((weak_import));
 }
 enum : uint8_t {
     kIfpcFlagWanted = 1u << 0,
@@ -3099,14 +3101,29 @@ void gpuDcvsThread(void *, wait_result_t) {
             __atomic_load_n(&native_external_display_active, __ATOMIC_ACQUIRE) != 0;
         const bool panelOff = (&native_legacy_panel_off &&
             __atomic_load_n(&native_legacy_panel_off, __ATOMIC_ACQUIRE) != 0) && !extActive;
-        const uint32_t thermLevel = &sheng_thermal_pressure_level
-            ? __atomic_load_n(&sheng_thermal_pressure_level, __ATOMIC_ACQUIRE) : 0u;
+        const bool extremeTherm = (&fuxi_extreme_thermal != nullptr &&
+            __atomic_load_n(&fuxi_extreme_thermal, __ATOMIC_ACQUIRE) != 0u);
+        const bool extremePerf = (&fuxi_extreme_perf != nullptr &&
+            __atomic_load_n(&fuxi_extreme_perf, __ATOMIC_ACQUIRE) != 0u);
+        const uint32_t thermLevel = extremeTherm ? 0u : (&sheng_thermal_pressure_level
+            ? __atomic_load_n(&sheng_thermal_pressure_level, __ATOMIC_ACQUIRE) : 0u);
         const bool activeGpuRender = (&sheng_sched_has_active_gpu_render != nullptr) &&
             sheng_sched_has_active_gpu_render();
         cfg = sheng_gpu_dcvs_effective_config_ex(&baseCfg, powerMode, panelOff, thermLevel, activeGpuRender);
         const bool brightSaveOn = (&sheng_bright_save != nullptr &&
             __atomic_load_n(&sheng_bright_save, __ATOMIC_ACQUIRE) != 0u);
-        sheng_gpu_dcvs_apply_bright_save(&cfg, powerMode, panelOff, activeGpuRender, brightSaveOn);
+        if (!extremePerf) {
+            sheng_gpu_dcvs_apply_bright_save(&cfg, powerMode, panelOff, activeGpuRender, brightSaveOn);
+        } else {
+            cfg.max_level = 8u;
+            cfg.floor = 8u;
+            cfg.active_floor = 8u;
+            cfg.display_wake = true;
+            cfg.allow_boost = true;
+        }
+        if (extremeTherm) {
+            cfg.max_mc = 130000;
+        }
         gDcvsDisplayWake = cfg.display_wake;
         if (active) {
             idleSince = t;

@@ -32,6 +32,37 @@ static void fuxiWriteKernelWake(const char *name, int val) {
     (void)sysctlbyname(name, NULL, NULL, &v, sizeof(v));
 }
 
+static int fuxiReadKernelInt(const char *name, int fallback) {
+    int val = fallback;
+    size_t len = sizeof(val);
+    if (sysctlbyname(name, &val, &len, NULL, 0) == 0) {
+        return val;
+    }
+    return fallback;
+}
+
+static void fuxiWriteKernelInt(const char *name, int val) {
+    int v = val;
+    (void)sysctlbyname(name, NULL, NULL, &v, sizeof(v));
+}
+
+static void fuxiSaveIntPref(NSString *key, int val) {
+    CFNumberRef num = CFNumberCreate(NULL, kCFNumberIntType, &val);
+    if (num) {
+        CFPreferencesSetAppValue((__bridge CFStringRef)key, num, (__bridge CFStringRef)kFuxiWakeDomain);
+        CFPreferencesAppSynchronize((__bridge CFStringRef)kFuxiWakeDomain);
+        CFRelease(num);
+    }
+}
+
+static int fuxiLoadIntPref(NSString *key, int defVal) {
+    Boolean exists = false;
+    CFIndex v = CFPreferencesGetAppIntegerValue((__bridge CFStringRef)key,
+                                                (__bridge CFStringRef)kFuxiWakeDomain,
+                                                &exists);
+    return exists ? (int)v : defVal;
+}
+
 static void fuxiSavePref(NSString *key, BOOL on) {
     CFPreferencesSetAppValue((__bridge CFStringRef)key,
                              on ? kCFBooleanTrue : kCFBooleanFalse,
@@ -250,6 +281,705 @@ static id fuxiMakeSwitchSpecifier(NSString *title, NSString *ident, id target, S
     return spec;
 }
 
+/* ---- 3b. Performance Settings UI (Settings -> General -> 性能设置) ---- */
+/* Kernel mode mapping: 1 = PowerSave (slider 0, Blue), 0 = Balanced (slider 1, Green), 2 = Performance (slider 2, Red) */
+static NSInteger fuxiKernelModeToSliderIndex(int kmode) {
+    if (kmode == 1) return 0;
+    if (kmode == 2) return 2;
+    return 1;
+}
+
+static int fuxiSliderIndexToKernelMode(NSInteger idx) {
+    if (idx <= 0) return 1;
+    if (idx >= 2) return 2;
+    return 0;
+}
+
+static NSString *fuxiPerfModeDisplayName(int kmode) {
+    BOOL zh = fuxiIsZhLocale();
+    if (kmode == 1) return zh ? @"省电" : @"Power Save";
+    if (kmode == 2) return zh ? @"性能" : @"Performance";
+    return zh ? @"均衡" : @"Balanced";
+}
+
+static UIColor *fuxiPerfAccentColor(NSInteger sliderIndex) {
+    if (sliderIndex <= 0) return [UIColor colorWithRed:0.184 green:0.486 blue:0.965 alpha:1.0]; // #2F7CF6 Blue
+    if (sliderIndex >= 2) return [UIColor colorWithRed:0.941 green:0.267 blue:0.220 alpha:1.0]; // #F04438 Red
+    return [UIColor colorWithRed:0.133 green:0.773 blue:0.369 alpha:1.0];                       // #22C55E Green
+}
+
+static UIImage *fuxiRenderFlameImage(NSInteger sliderIndex, CGSize size) {
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+    fmt.opaque = NO;
+    fmt.scale = [UIScreen mainScreen].scale;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGContextRef c = ctx.CGContext;
+        CGFloat sx = size.width / 100.0;
+        CGFloat sy = size.height / 100.0;
+        CGContextScaleCTM(c, sx, sy);
+
+        // Outer flame silhouette matching reference flame artwork (left lick, curved top tip, right lick, round base)
+        UIBezierPath *outer = [UIBezierPath bezierPath];
+        [outer moveToPoint:CGPointMake(50.0, 95.0)];
+        [outer addCurveToPoint:CGPointMake(14.0, 58.0)
+                 controlPoint1:CGPointMake(27.0, 95.0)
+                 controlPoint2:CGPointMake(14.0, 78.5)];
+        [outer addCurveToPoint:CGPointMake(23.5, 34.5)
+                 controlPoint1:CGPointMake(14.0, 47.0)
+                 controlPoint2:CGPointMake(18.0, 39.0)];
+        [outer addCurveToPoint:CGPointMake(29.8, 43.5)
+                 controlPoint1:CGPointMake(26.5, 33.0)
+                 controlPoint2:CGPointMake(27.5, 40.5)];
+        [outer addCurveToPoint:CGPointMake(55.5, 6.0)
+                 controlPoint1:CGPointMake(28.5, 25.0)
+                 controlPoint2:CGPointMake(40.0, 10.5)];
+        [outer addCurveToPoint:CGPointMake(65.5, 39.5)
+                 controlPoint1:CGPointMake(58.5, 16.0)
+                 controlPoint2:CGPointMake(58.0, 27.5)];
+        [outer addCurveToPoint:CGPointMake(71.2, 31.5)
+                 controlPoint1:CGPointMake(68.2, 40.5)
+                 controlPoint2:CGPointMake(69.5, 34.5)];
+        [outer addCurveToPoint:CGPointMake(84.5, 58.0)
+                 controlPoint1:CGPointMake(78.5, 37.5)
+                 controlPoint2:CGPointMake(84.5, 47.0)];
+        [outer addCurveToPoint:CGPointMake(50.0, 95.0)
+                 controlPoint1:CGPointMake(84.5, 78.5)
+                 controlPoint2:CGPointMake(71.5, 95.0)];
+        [outer closePath];
+
+        // Inner glowing flame core
+        UIBezierPath *inner = [UIBezierPath bezierPath];
+        [inner moveToPoint:CGPointMake(50.0, 90.0)];
+        [inner addCurveToPoint:CGPointMake(29.5, 67.5)
+                 controlPoint1:CGPointMake(37.5, 90.0)
+                 controlPoint2:CGPointMake(29.5, 80.5)];
+        [inner addCurveToPoint:CGPointMake(36.0, 52.0)
+                 controlPoint1:CGPointMake(29.5, 60.5)
+                 controlPoint2:CGPointMake(32.5, 55.0)];
+        [inner addCurveToPoint:CGPointMake(39.8, 57.5)
+                 controlPoint1:CGPointMake(37.8, 53.5)
+                 controlPoint2:CGPointMake(38.5, 56.5)];
+        [inner addCurveToPoint:CGPointMake(46.2, 40.2)
+                 controlPoint1:CGPointMake(43.2, 53.0)
+                 controlPoint2:CGPointMake(46.0, 46.5)];
+        [inner addCurveToPoint:CGPointMake(61.5, 60.8)
+                 controlPoint1:CGPointMake(54.5, 43.0)
+                 controlPoint2:CGPointMake(59.8, 51.5)];
+        [inner addCurveToPoint:CGPointMake(64.8, 57.2)
+                 controlPoint1:CGPointMake(62.8, 60.2)
+                 controlPoint2:CGPointMake(63.8, 58.5)];
+        [inner addCurveToPoint:CGPointMake(68.8, 68.5)
+                 controlPoint1:CGPointMake(67.2, 60.5)
+                 controlPoint2:CGPointMake(68.8, 64.5)];
+        [inner addCurveToPoint:CGPointMake(50.0, 90.0)
+                 controlPoint1:CGPointMake(68.8, 80.5)
+                 controlPoint2:CGPointMake(61.0, 90.0)];
+        [inner closePath];
+
+        NSArray *outerColors = nil;
+        NSArray *innerColors = nil;
+        if (sliderIndex <= 0) {
+            // Blue (省电)
+            outerColors = @[
+                (id)[UIColor colorWithRed:0.220 green:0.741 blue:0.973 alpha:1.0].CGColor,
+                (id)[UIColor colorWithRed:0.145 green:0.388 blue:0.922 alpha:1.0].CGColor,
+                (id)[UIColor colorWithRed:0.114 green:0.306 blue:0.847 alpha:1.0].CGColor
+            ];
+            innerColors = @[
+                (id)[UIColor colorWithRed:0.878 green:0.949 blue:0.996 alpha:1.0].CGColor,
+                (id)[UIColor colorWithRed:0.576 green:0.773 blue:0.992 alpha:1.0].CGColor,
+                (id)[UIColor colorWithRed:0.376 green:0.647 blue:0.980 alpha:1.0].CGColor
+            ];
+        } else if (sliderIndex >= 2) {
+            // Red / Orange-Red (性能, matching reference flame)
+            outerColors = @[
+                (id)[UIColor colorWithRed:1.000 green:0.624 blue:0.180 alpha:1.0].CGColor,
+                (id)[UIColor colorWithRed:1.000 green:0.329 blue:0.086 alpha:1.0].CGColor,
+                (id)[UIColor colorWithRed:0.902 green:0.133 blue:0.000 alpha:1.0].CGColor
+            ];
+            innerColors = @[
+                (id)[UIColor colorWithRed:1.000 green:0.965 blue:0.800 alpha:1.0].CGColor,
+                (id)[UIColor colorWithRed:1.000 green:0.816 blue:0.608 alpha:1.0].CGColor,
+                (id)[UIColor colorWithRed:1.000 green:0.494 blue:0.322 alpha:1.0].CGColor
+            ];
+        } else {
+            // Green (均衡)
+            outerColors = @[
+                (id)[UIColor colorWithRed:0.290 green:0.871 blue:0.502 alpha:1.0].CGColor,
+                (id)[UIColor colorWithRed:0.133 green:0.773 blue:0.369 alpha:1.0].CGColor,
+                (id)[UIColor colorWithRed:0.082 green:0.502 blue:0.239 alpha:1.0].CGColor
+            ];
+            innerColors = @[
+                (id)[UIColor colorWithRed:0.863 green:0.988 blue:0.906 alpha:1.0].CGColor,
+                (id)[UIColor colorWithRed:0.525 green:0.937 blue:0.675 alpha:1.0].CGColor,
+                (id)[UIColor colorWithRed:0.290 green:0.871 blue:0.502 alpha:1.0].CGColor
+            ];
+        }
+
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CGFloat locs[3] = {0.0, 0.55, 1.0};
+
+        CGContextSaveGState(c);
+        [outer addClip];
+        CGGradientRef gOuter = CGGradientCreateWithColors(cs, (__bridge CFArrayRef)outerColors, locs);
+        CGContextDrawLinearGradient(c, gOuter, CGPointMake(46.0, 6.0), CGPointMake(54.0, 95.0), 0);
+        CGGradientRelease(gOuter);
+        CGContextRestoreGState(c);
+
+        CGContextSaveGState(c);
+        [inner addClip];
+        CGGradientRef gInner = CGGradientCreateWithColors(cs, (__bridge CFArrayRef)innerColors, locs);
+        CGContextDrawLinearGradient(c, gInner, CGPointMake(48.0, 40.0), CGPointMake(50.0, 90.0), 0);
+        CGGradientRelease(gInner);
+        CGContextRestoreGState(c);
+
+        CGColorSpaceRelease(cs);
+    }];
+}
+
+/* Thick pill 3-step slider matching reference UI (rounded capsule track, colored left fill, white thumb with inner dot) */
+@interface FuxiPillSlider : UIControl
+@property (nonatomic, assign) NSInteger selectedIndex; // 0=省电, 1=均衡, 2=性能
+@property (nonatomic, strong) UIColor *fillColor;
+@property (nonatomic, assign) CGFloat dragProgress;    // 0.0..1.0 during active drag
+@property (nonatomic, assign) BOOL dragging;
+@property (nonatomic, strong) UIView *trackView;
+@property (nonatomic, strong) UIView *fillView;
+@property (nonatomic, strong) UIView *thumbView;
+@property (nonatomic, strong) UIView *thumbDot;
+@property (nonatomic, strong) UISelectionFeedbackGenerator *haptics;
+- (void)setSelectedIndex:(NSInteger)index animated:(BOOL)animated;
+@end
+
+@implementation FuxiPillSlider
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        _selectedIndex = 1;
+        _dragProgress = 0.5;
+        _fillColor = fuxiPerfAccentColor(1);
+        _haptics = [[UISelectionFeedbackGenerator alloc] init];
+
+        _trackView = [[UIView alloc] init];
+        _trackView.userInteractionEnabled = NO;
+        _trackView.backgroundColor = [UIColor tertiarySystemFillColor];
+        _trackView.clipsToBounds = YES;
+        [self addSubview:_trackView];
+
+        _fillView = [[UIView alloc] init];
+        _fillView.userInteractionEnabled = NO;
+        _fillView.backgroundColor = _fillColor;
+        [_trackView addSubview:_fillView];
+
+        _thumbView = [[UIView alloc] init];
+        _thumbView.userInteractionEnabled = NO;
+        _thumbView.backgroundColor = [UIColor whiteColor];
+        _thumbView.layer.shadowColor = [UIColor blackColor].CGColor;
+        _thumbView.layer.shadowOpacity = 0.12f;
+        _thumbView.layer.shadowRadius = 2.5f;
+        _thumbView.layer.shadowOffset = CGSizeMake(0, 1.0);
+        [_trackView addSubview:_thumbView];
+
+        _thumbDot = [[UIView alloc] init];
+        _thumbDot.userInteractionEnabled = NO;
+        _thumbDot.backgroundColor = [UIColor colorWithRed:0.86 green:0.87 blue:0.90 alpha:1.0];
+        [_thumbView addSubview:_thumbDot];
+    }
+    return self;
+}
+
+- (void)setFillColor:(UIColor *)fillColor {
+    _fillColor = fillColor;
+    _fillView.backgroundColor = fillColor;
+}
+
+- (void)setSelectedIndex:(NSInteger)index {
+    [self setSelectedIndex:index animated:NO];
+}
+
+- (void)setSelectedIndex:(NSInteger)index animated:(BOOL)animated {
+    if (index < 0) index = 0;
+    if (index > 2) index = 2;
+    _selectedIndex = index;
+    _dragProgress = (CGFloat)index / 2.0;
+    UIColor *targetColor = fuxiPerfAccentColor(index);
+    void (^apply)(void) = ^{
+        self.fillColor = targetColor;
+        [self layoutThumbAndFill];
+    };
+    if (animated) {
+        [UIView animateWithDuration:0.24
+                              delay:0
+             usingSpringWithDamping:0.82
+              initialSpringVelocity:0.4
+                            options:UIViewAnimationOptionBeginFromCurrentState
+                         animations:apply
+                         completion:nil];
+    } else {
+        apply();
+    }
+}
+
+- (void)layoutThumbAndFill {
+    CGFloat w = self.bounds.size.width;
+    CGFloat h = 42.0;
+    if (w <= h) return;
+    CGFloat ty = (self.bounds.size.height - h) * 0.5;
+    _trackView.frame = CGRectMake(0, ty, w, h);
+    _trackView.layer.cornerRadius = h * 0.5;
+
+    CGFloat pad = 5.0;
+    CGFloat thumbD = h - pad * 2.0; // 32 pt
+    CGFloat minX = pad;
+    CGFloat maxX = w - pad - thumbD;
+    CGFloat p = _dragging ? _dragProgress : ((CGFloat)_selectedIndex / 2.0);
+    if (p < 0.0) p = 0.0;
+    if (p > 1.0) p = 1.0;
+
+    CGFloat thumbX = minX + (maxX - minX) * p;
+    CGFloat fillW = thumbX + thumbD + pad;
+    if (fillW < h) fillW = h;
+    if (fillW > w) fillW = w;
+
+    _fillView.frame = CGRectMake(0, 0, fillW, h);
+    _fillView.layer.cornerRadius = h * 0.5;
+
+    _thumbView.frame = CGRectMake(thumbX, pad, thumbD, thumbD);
+    _thumbView.layer.cornerRadius = thumbD * 0.5;
+
+    CGFloat dotD = 10.0;
+    _thumbDot.frame = CGRectMake((thumbD - dotD) * 0.5, (thumbD - dotD) * 0.5, dotD, dotD);
+    _thumbDot.layer.cornerRadius = dotD * 0.5;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [self layoutThumbAndFill];
+}
+
+- (CGFloat)progressForTouchX:(CGFloat)x {
+    CGFloat w = self.bounds.size.width;
+    CGFloat h = 42.0;
+    CGFloat minC = h * 0.5;
+    CGFloat maxC = w - h * 0.5;
+    if (maxC <= minC) return 0.5;
+    CGFloat p = (x - minC) / (maxC - minC);
+    if (p < 0.0) p = 0.0;
+    if (p > 1.0) p = 1.0;
+    return p;
+}
+
+- (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    (void)event;
+    [_haptics prepare];
+    _dragging = YES;
+    CGPoint pt = [touch locationInView:self];
+    _dragProgress = [self progressForTouchX:pt.x];
+    NSInteger previewIdx = (NSInteger)llround(_dragProgress * 2.0);
+    self.fillColor = fuxiPerfAccentColor(previewIdx);
+    [self layoutThumbAndFill];
+    return YES;
+}
+
+- (BOOL)continueTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    (void)event;
+    CGPoint pt = [touch locationInView:self];
+    _dragProgress = [self progressForTouchX:pt.x];
+    NSInteger previewIdx = (NSInteger)llround(_dragProgress * 2.0);
+    if (previewIdx != _selectedIndex) {
+        _selectedIndex = previewIdx;
+        [_haptics selectionChanged];
+        [UIView animateWithDuration:0.15 animations:^{
+            self.fillColor = fuxiPerfAccentColor(previewIdx);
+        }];
+        [self sendActionsForControlEvents:UIControlEventValueChanged];
+    }
+    [self layoutThumbAndFill];
+    return YES;
+}
+
+- (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    (void)event;
+    _dragging = NO;
+    if (touch) {
+        CGPoint pt = [touch locationInView:self];
+        _dragProgress = [self progressForTouchX:pt.x];
+    }
+    NSInteger finalIdx = (NSInteger)llround(_dragProgress * 2.0);
+    BOOL changed = (finalIdx != _selectedIndex);
+    [self setSelectedIndex:finalIdx animated:YES];
+    if (changed) {
+        [_haptics selectionChanged];
+        [self sendActionsForControlEvents:UIControlEventValueChanged];
+    }
+}
+
+- (void)cancelTrackingWithEvent:(UIEvent *)event {
+    (void)event;
+    _dragging = NO;
+    [self setSelectedIndex:_selectedIndex animated:YES];
+}
+
+@end
+
+@interface FuxiPerfSettingsViewController : UIViewController
+@property (nonatomic, weak) id parentController;
+@property (nonatomic, weak) id rootController;
+@property (nonatomic, strong) id specifier;
+@property (nonatomic, strong) UIImageView *flameImageView;
+@property (nonatomic, strong) UILabel *modeTitleLabel;
+@property (nonatomic, strong) UILabel *modeDescLabel;
+@property (nonatomic, strong) FuxiPillSlider *pillSlider;
+@property (nonatomic, strong) NSArray<UIButton *> *modeButtons;
+@property (nonatomic, strong) UISwitch *extremeThermalSwitch;
+@property (nonatomic, strong) UISwitch *extremePerfSwitch;
+@end
+
+@implementation FuxiPerfSettingsViewController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    BOOL zh = fuxiIsZhLocale();
+    self.title = zh ? @"性能设置" : @"Performance Settings";
+    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+
+    UIScrollView *scroll = [[UIScrollView alloc] init];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.alwaysBounceVertical = YES;
+    [self.view addSubview:scroll];
+
+    UIView *content = [[UIView alloc] init];
+    content.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:content];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [content.topAnchor constraintEqualToAnchor:scroll.topAnchor],
+        [content.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor],
+        [content.trailingAnchor constraintEqualToAnchor:scroll.trailingAnchor],
+        [content.bottomAnchor constraintEqualToAnchor:scroll.bottomAnchor],
+        [content.widthAnchor constraintEqualToAnchor:scroll.widthAnchor],
+    ]];
+
+    /* 1. Top Flame Hero */
+    _flameImageView = [[UIImageView alloc] init];
+    _flameImageView.translatesAutoresizingMaskIntoConstraints = NO;
+    _flameImageView.contentMode = UIViewContentModeScaleAspectFit;
+    [content addSubview:_flameImageView];
+
+    _modeTitleLabel = [[UILabel alloc] init];
+    _modeTitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    _modeTitleLabel.font = [UIFont systemFontOfSize:22 weight:UIFontWeightBold];
+    _modeTitleLabel.textAlignment = NSTextAlignmentCenter;
+    _modeTitleLabel.textColor = [UIColor labelColor];
+    [content addSubview:_modeTitleLabel];
+
+    _modeDescLabel = [[UILabel alloc] init];
+    _modeDescLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    _modeDescLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
+    _modeDescLabel.textAlignment = NSTextAlignmentCenter;
+    _modeDescLabel.textColor = [UIColor secondaryLabelColor];
+    _modeDescLabel.numberOfLines = 0;
+    [content addSubview:_modeDescLabel];
+
+    /* 2. Pill Slider Card */
+    UIView *sliderCard = [[UIView alloc] init];
+    sliderCard.translatesAutoresizingMaskIntoConstraints = NO;
+    sliderCard.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    sliderCard.layer.cornerRadius = 18.0;
+    [content addSubview:sliderCard];
+
+    _pillSlider = [[FuxiPillSlider alloc] init];
+    _pillSlider.translatesAutoresizingMaskIntoConstraints = NO;
+    [_pillSlider addTarget:self action:@selector(onSliderChanged:) forControlEvents:UIControlEventValueChanged];
+    [sliderCard addSubview:_pillSlider];
+
+    NSArray<NSString *> *titles = zh ? @[@"省电", @"均衡", @"性能"] : @[@"Power Save", @"Balanced", @"Performance"];
+    UIStackView *labelsRow = [[UIStackView alloc] init];
+    labelsRow.translatesAutoresizingMaskIntoConstraints = NO;
+    labelsRow.axis = UILayoutConstraintAxisHorizontal;
+    labelsRow.distribution = UIStackViewDistributionFillEqually;
+    [sliderCard addSubview:labelsRow];
+
+    NSMutableArray<UIButton *> *btns = [NSMutableArray arrayWithCapacity:3];
+    for (NSInteger i = 0; i < 3; ++i) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        b.tag = i;
+        [b setTitle:titles[i] forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+        b.contentHorizontalAlignment = (i == 0) ? UIControlContentHorizontalAlignmentLeft
+                                     : (i == 2) ? UIControlContentHorizontalAlignmentRight
+                                                : UIControlContentHorizontalAlignmentCenter;
+        [b addTarget:self action:@selector(onModeLabelTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [labelsRow addArrangedSubview:b];
+        [btns addObject:b];
+    }
+    _modeButtons = [btns copy];
+
+    /* 3. Two Extreme Switches Card */
+    UIView *switchCard = [[UIView alloc] init];
+    switchCard.translatesAutoresizingMaskIntoConstraints = NO;
+    switchCard.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    switchCard.layer.cornerRadius = 18.0;
+    [content addSubview:switchCard];
+
+    UIView *row1 = [self makeSwitchRowWithTitle:(zh ? @"极限温控" : @"Extreme Thermal")
+                                       subtitle:(zh ? @"完全去除软件温控限制" : @"Disable all software thermal throttling")
+                                      switchOut:&_extremeThermalSwitch
+                                         action:@selector(onExtremeThermalChanged:)];
+    UIView *sep = [[UIView alloc] init];
+    sep.translatesAutoresizingMaskIntoConstraints = NO;
+    sep.backgroundColor = [UIColor separatorColor];
+    UIView *row2 = [self makeSwitchRowWithTitle:(zh ? @"极限性能" : @"Extreme Performance")
+                                       subtitle:(zh ? @"CPU / GPU / L3 / 内存直接拉满" : @"Lock CPU, GPU, L3 & RAM to max OPP")
+                                      switchOut:&_extremePerfSwitch
+                                         action:@selector(onExtremePerfChanged:)];
+
+    [switchCard addSubview:row1];
+    [switchCard addSubview:sep];
+    [switchCard addSubview:row2];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [_flameImageView.topAnchor constraintEqualToAnchor:content.topAnchor constant:24.0],
+        [_flameImageView.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
+        [_flameImageView.widthAnchor constraintEqualToConstant:148.0],
+        [_flameImageView.heightAnchor constraintEqualToConstant:148.0],
+
+        [_modeTitleLabel.topAnchor constraintEqualToAnchor:_flameImageView.bottomAnchor constant:12.0],
+        [_modeTitleLabel.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:24.0],
+        [_modeTitleLabel.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-24.0],
+
+        [_modeDescLabel.topAnchor constraintEqualToAnchor:_modeTitleLabel.bottomAnchor constant:4.0],
+        [_modeDescLabel.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:24.0],
+        [_modeDescLabel.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-24.0],
+
+        [sliderCard.topAnchor constraintEqualToAnchor:_modeDescLabel.bottomAnchor constant:22.0],
+        [sliderCard.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:16.0],
+        [sliderCard.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-16.0],
+
+        [_pillSlider.topAnchor constraintEqualToAnchor:sliderCard.topAnchor constant:18.0],
+        [_pillSlider.leadingAnchor constraintEqualToAnchor:sliderCard.leadingAnchor constant:16.0],
+        [_pillSlider.trailingAnchor constraintEqualToAnchor:sliderCard.trailingAnchor constant:-16.0],
+        [_pillSlider.heightAnchor constraintEqualToConstant:46.0],
+
+        [labelsRow.topAnchor constraintEqualToAnchor:_pillSlider.bottomAnchor constant:10.0],
+        [labelsRow.leadingAnchor constraintEqualToAnchor:sliderCard.leadingAnchor constant:22.0],
+        [labelsRow.trailingAnchor constraintEqualToAnchor:sliderCard.trailingAnchor constant:-22.0],
+        [labelsRow.bottomAnchor constraintEqualToAnchor:sliderCard.bottomAnchor constant:-16.0],
+
+        [switchCard.topAnchor constraintEqualToAnchor:sliderCard.bottomAnchor constant:18.0],
+        [switchCard.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:16.0],
+        [switchCard.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-16.0],
+        [switchCard.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-32.0],
+
+        [row1.topAnchor constraintEqualToAnchor:switchCard.topAnchor],
+        [row1.leadingAnchor constraintEqualToAnchor:switchCard.leadingAnchor],
+        [row1.trailingAnchor constraintEqualToAnchor:switchCard.trailingAnchor],
+
+        [sep.topAnchor constraintEqualToAnchor:row1.bottomAnchor],
+        [sep.leadingAnchor constraintEqualToAnchor:switchCard.leadingAnchor constant:16.0],
+        [sep.trailingAnchor constraintEqualToAnchor:switchCard.trailingAnchor],
+        [sep.heightAnchor constraintEqualToConstant:0.5],
+
+        [row2.topAnchor constraintEqualToAnchor:sep.bottomAnchor],
+        [row2.leadingAnchor constraintEqualToAnchor:switchCard.leadingAnchor],
+        [row2.trailingAnchor constraintEqualToAnchor:switchCard.trailingAnchor],
+        [row2.bottomAnchor constraintEqualToAnchor:switchCard.bottomAnchor],
+    ]];
+
+    [self syncFromKernelAnimated:NO];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self syncFromKernelAnimated:NO];
+}
+
+- (UIView *)makeSwitchRowWithTitle:(NSString *)title
+                          subtitle:(NSString *)subtitle
+                         switchOut:(UISwitch * __strong *)outSwitch
+                            action:(SEL)action {
+    UIView *row = [[UIView alloc] init];
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UILabel *tLab = [[UILabel alloc] init];
+    tLab.translatesAutoresizingMaskIntoConstraints = NO;
+    tLab.text = title;
+    tLab.font = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
+    tLab.textColor = [UIColor labelColor];
+
+    UILabel *sLab = [[UILabel alloc] init];
+    sLab.translatesAutoresizingMaskIntoConstraints = NO;
+    sLab.text = subtitle;
+    sLab.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
+    sLab.textColor = [UIColor secondaryLabelColor];
+
+    UISwitch *sw = [[UISwitch alloc] init];
+    sw.translatesAutoresizingMaskIntoConstraints = NO;
+    [sw addTarget:self action:action forControlEvents:UIControlEventValueChanged];
+    if (outSwitch) *outSwitch = sw;
+
+    [row addSubview:tLab];
+    [row addSubview:sLab];
+    [row addSubview:sw];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [tLab.topAnchor constraintEqualToAnchor:row.topAnchor constant:13.0],
+        [tLab.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16.0],
+        [tLab.trailingAnchor constraintLessThanOrEqualToAnchor:sw.leadingAnchor constant:-12.0],
+
+        [sLab.topAnchor constraintEqualToAnchor:tLab.bottomAnchor constant:2.0],
+        [sLab.leadingAnchor constraintEqualToAnchor:tLab.leadingAnchor],
+        [sLab.trailingAnchor constraintLessThanOrEqualToAnchor:sw.leadingAnchor constant:-12.0],
+        [sLab.bottomAnchor constraintEqualToAnchor:row.bottomAnchor constant:-13.0],
+
+        [sw.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+        [sw.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16.0],
+    ]];
+    return row;
+}
+
+- (void)syncFromKernelAnimated:(BOOL)animated {
+    int kmode = fuxiReadKernelInt("kern.fuxi_power_mode", fuxiLoadIntPref(@"PowerMode", 0));
+    NSInteger idx = fuxiKernelModeToSliderIndex(kmode);
+    [_pillSlider setSelectedIndex:idx animated:animated];
+    [self updateVisualsForIndex:idx animated:animated];
+
+    BOOL extTherm = fuxiReadKernelWake("kern.fuxi_extreme_thermal", fuxiLoadPref(@"ExtremeThermal", NO) ? 1 : 0) != 0;
+    BOOL extPerf = fuxiReadKernelWake("kern.fuxi_extreme_perf", fuxiLoadPref(@"ExtremePerf", NO) ? 1 : 0) != 0;
+    [_extremeThermalSwitch setOn:extTherm animated:animated];
+    [_extremePerfSwitch setOn:extPerf animated:animated];
+}
+
+- (void)updateVisualsForIndex:(NSInteger)idx animated:(BOOL)animated {
+    BOOL zh = fuxiIsZhLocale();
+    UIImage *img = fuxiRenderFlameImage(idx, CGSizeMake(148.0, 148.0));
+    if (animated) {
+        [UIView transitionWithView:_flameImageView
+                          duration:0.25
+                           options:UIViewAnimationOptionTransitionCrossDissolve
+                        animations:^{ self.flameImageView.image = img; }
+                        completion:nil];
+    } else {
+        _flameImageView.image = img;
+    }
+
+    UIColor *accent = fuxiPerfAccentColor(idx);
+    if (idx <= 0) {
+        _modeTitleLabel.text = zh ? @"省电模式" : @"Power Save Mode";
+        _modeDescLabel.text = zh ? @"官方温控 -5°C · CPU / GPU 降一档调度" : @"Stock thermal -5°C · 1 tier lower CPU/GPU";
+    } else if (idx >= 2) {
+        _modeTitleLabel.text = zh ? @"性能模式" : @"Performance Mode";
+        _modeDescLabel.text = zh ? @"官方温控 +5°C · CPU / GPU 升一档调度" : @"Stock thermal +5°C · 1 tier higher CPU/GPU";
+    } else {
+        _modeTitleLabel.text = zh ? @"均衡模式" : @"Balanced Mode";
+        _modeDescLabel.text = zh ? @"小米 13 官方温控 · 均衡零增耗调度" : @"Official Xiaomi 13 thermal · Balanced scheduler";
+    }
+
+    for (NSInteger i = 0; i < (NSInteger)_modeButtons.count; ++i) {
+        UIButton *b = _modeButtons[i];
+        BOOL active = (i == idx);
+        [b setTitleColor:(active ? accent : [UIColor secondaryLabelColor]) forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont systemFontOfSize:14 weight:(active ? UIFontWeightSemibold : UIFontWeightRegular)];
+    }
+}
+
+- (void)applySliderIndex:(NSInteger)idx {
+    int kmode = fuxiSliderIndexToKernelMode(idx);
+    fuxiWriteKernelInt("kern.fuxi_power_mode", kmode);
+    fuxiSaveIntPref(@"PowerMode", kmode);
+    [self updateVisualsForIndex:idx animated:YES];
+    os_log(OS_LOG_DEFAULT, "FuxiPerfSettings: mode=%d (slider=%ld)", kmode, (long)idx);
+}
+
+- (void)onSliderChanged:(FuxiPillSlider *)sender {
+    [self applySliderIndex:sender.selectedIndex];
+}
+
+- (void)onModeLabelTapped:(UIButton *)sender {
+    [_pillSlider setSelectedIndex:sender.tag animated:YES];
+    [self applySliderIndex:sender.tag];
+}
+
+- (void)onExtremeThermalChanged:(UISwitch *)sender {
+    BOOL on = sender.isOn;
+    fuxiWriteKernelWake("kern.fuxi_extreme_thermal", on ? 1 : 0);
+    fuxiSavePref(@"ExtremeThermal", on);
+    os_log(OS_LOG_DEFAULT, "FuxiPerfSettings: extreme_thermal=%d", on ? 1 : 0);
+}
+
+- (void)onExtremePerfChanged:(UISwitch *)sender {
+    BOOL on = sender.isOn;
+    fuxiWriteKernelWake("kern.fuxi_extreme_perf", on ? 1 : 0);
+    fuxiSavePref(@"ExtremePerf", on);
+    os_log(OS_LOG_DEFAULT, "FuxiPerfSettings: extreme_perf=%d", on ? 1 : 0);
+}
+
+/* PSController protocol compatibility for native Preferences.framework pushing */
+- (id)readPreferenceValue:(id)spec { (void)spec; return nil; }
+- (void)setPreferenceValue:(id)val specifier:(id)spec { (void)val; (void)spec; }
+- (void)showController:(id)vc {
+    if ([vc isKindOfClass:[UIViewController class]] && self.navigationController) {
+        [self.navigationController pushViewController:vc animated:YES];
+    }
+}
+- (void)showController:(id)vc animate:(BOOL)animate {
+    if ([vc isKindOfClass:[UIViewController class]] && self.navigationController) {
+        [self.navigationController pushViewController:vc animated:animate];
+    }
+}
+- (void)handleURL:(NSDictionary *)dict withCompletion:(void (^)(void))completion {
+    (void)dict;
+    if (completion) completion();
+}
+
+@end
+
+static id fuxiGetPerfModeLabel(id self, SEL cmd, id spec) {
+    (void)self; (void)cmd; (void)spec;
+    int kmode = fuxiReadKernelInt("kern.fuxi_power_mode", fuxiLoadIntPref(@"PowerMode", 0));
+    return fuxiPerfModeDisplayName(kmode);
+}
+
+static void fuxiOpenPerfSettings(id self, SEL cmd, id spec) {
+    (void)cmd; (void)spec;
+    if (![self isKindOfClass:[UIViewController class]]) return;
+    UIViewController *vc = (UIViewController *)self;
+    FuxiPerfSettingsViewController *perfVC = [[FuxiPerfSettingsViewController alloc] init];
+    if (vc.navigationController) {
+        [vc.navigationController pushViewController:perfVC animated:YES];
+    } else {
+        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:perfVC];
+        [vc presentViewController:nav animated:YES completion:nil];
+    }
+}
+
+static id fuxiMakePerfLinkSpecifier(id target) {
+    Class psSpecCls = objc_getClass("PSSpecifier");
+    if (!psSpecCls) return nil;
+    SEL createSel = sel_registerName("preferenceSpecifierNamed:target:set:get:detail:cell:edit:");
+    if (![psSpecCls respondsToSelector:createSel]) return nil;
+    NSString *title = fuxiIsZhLocale() ? @"性能设置" : @"Performance Settings";
+    // PSLinkCell == 2 with native detailControllerClass
+    id spec = ((id (*)(id, SEL, id, id, SEL, SEL, Class, long long, Class))objc_msgSend)(
+        psSpecCls, createSel, title, target, NULL, @selector(fuxiGetPerfModeLabel:),
+        [FuxiPerfSettingsViewController class], 2, Nil);
+    if (spec) {
+        if ([spec respondsToSelector:sel_registerName("setIdentifier:")]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(spec, sel_registerName("setIdentifier:"), @"FUXI_PERF_SETTINGS");
+        }
+        if ([spec respondsToSelector:sel_registerName("setProperty:forKey:")]) {
+            ((void (*)(id, SEL, id, id))objc_msgSend)(spec, sel_registerName("setProperty:forKey:"), @YES, @"enabled");
+        }
+    }
+    return spec;
+}
+
 static void fuxiInjectMissingSpecifiers(id controller) {
     if (!controller || ![controller respondsToSelector:sel_registerName("specifiers")]) return;
     id raw = ((id (*)(id, SEL))objc_msgSend)(controller, sel_registerName("specifiers"));
@@ -258,9 +988,14 @@ static void fuxiInjectMissingSpecifiers(id controller) {
     if (arr.count == 0) return;
 
     NSString *clsName = NSStringFromClass([controller class]) ?: @"";
-    BOOL isDisplayBrightness = NO, isTouch = NO, isDisplayText = NO;
-    BOOL hasRaiseToWake = NO, hasTapToWake = NO, hasAutoBrightness = NO;
-    id afterAutoLock = nil, afterReachability = nil;
+    BOOL isDisplayBrightness = NO, isTouch = NO, isDisplayText = NO, isGeneral = NO;
+    BOOL hasRaiseToWake = NO, hasTapToWake = NO, hasAutoBrightness = NO, hasPerfSettings = NO;
+    id afterAutoLock = nil, afterReachability = nil, afterAbout = nil, existingPerfSpec = nil;
+
+    if ([clsName rangeOfString:@"GeneralController" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+        [clsName isEqualToString:@"PSGGeneralController"]) {
+        isGeneral = YES;
+    }
 
     if ([clsName rangeOfString:@"DisplayAndBrightness" options:NSCaseInsensitiveSearch].location != NSNotFound ||
         [clsName isEqualToString:@"DBSSettingsController"]) {
@@ -338,10 +1073,41 @@ static void fuxiInjectMissingSpecifiers(id controller) {
             [n rangeOfString:@"Auto-Brightness" options:NSCaseInsensitiveSearch].location != NSNotFound) {
             hasAutoBrightness = YES;
         }
+
+        /* Detect Settings -> General pane */
+        if ([u isEqualToString:@"About"] || [u isEqualToString:@"ABOUT"] ||
+            [n isEqualToString:@"关于本机"] || [n isEqualToString:@"About"]) {
+            isGeneral = YES;
+            if (!afterAbout) afterAbout = s;
+        }
+        if ([u isEqualToString:@"SOFTWARE_UPDATE_LINK"] || [u isEqualToString:@"SOFTWARE_UPDATE"] ||
+            [n isEqualToString:@"软件更新"] || [n isEqualToString:@"Software Update"]) {
+            isGeneral = YES;
+            afterAbout = s;
+        }
+        if ([u isEqualToString:@"FUXI_PERF_SETTINGS"]) {
+            hasPerfSettings = YES;
+            existingPerfSpec = s;
+        }
     }
 
     SEL insertAfterSel = sel_registerName("insertSpecifier:afterSpecifier:animated:");
     SEL addSel = sel_registerName("addSpecifier:animated:");
+
+    if (isGeneral) {
+        if (!hasPerfSettings) {
+            id spec = fuxiMakePerfLinkSpecifier(controller);
+            if (spec) {
+                if (afterAbout && [controller respondsToSelector:insertAfterSel]) {
+                    ((void (*)(id, SEL, id, id, BOOL))objc_msgSend)(controller, insertAfterSel, spec, afterAbout, NO);
+                } else if ([controller respondsToSelector:addSel]) {
+                    ((void (*)(id, SEL, id, BOOL))objc_msgSend)(controller, addSel, spec, NO);
+                }
+            }
+        } else if (existingPerfSpec && [controller respondsToSelector:sel_registerName("reloadSpecifier:animated:")]) {
+            ((void (*)(id, SEL, id, BOOL))objc_msgSend)(controller, sel_registerName("reloadSpecifier:animated:"), existingPerfSpec, NO);
+        }
+    }
 
     if (isDisplayBrightness && !hasRaiseToWake) {
         NSString *title = fuxiIsZhLocale() ? @"抬起唤醒" : @"Raise to Wake";
@@ -476,6 +1242,8 @@ static void installHooks(void) {
             class_addMethod(psList, @selector(fuxiSetTapToWake:specifier:), (IMP)fuxiSetTapToWakeMethod, "v@:@@");
             class_addMethod(psList, @selector(fuxiGetAutoBrightness:), (IMP)fuxiGetAutoBrightness, "@@:@");
             class_addMethod(psList, @selector(fuxiSetAutoBrightness:specifier:), (IMP)fuxiSetAutoBrightnessMethod, "v@:@@");
+            class_addMethod(psList, @selector(fuxiGetPerfModeLabel:), (IMP)fuxiGetPerfModeLabel, "@@:@");
+            class_addMethod(psList, @selector(fuxiOpenPerfSettings:), (IMP)fuxiOpenPerfSettings, "v@:@");
             hookInstance("PSListController", "viewWillAppear:", (IMP)fuxiViewWillAppear, (IMP *)&gOrigViewWillAppear);
             hookInstance("PSListController", "setPreferenceValue:specifier:", (IMP)fuxiSetPrefVal, (IMP *)&gOrigSetPrefVal);
         }
@@ -1168,9 +1936,12 @@ __attribute__((constructor))
 static void fuxi_display_wake_init(void) {
     const char *prog = getprogname();
     if (prog && strcmp(prog, "SpringBoard") == 0) {
-        /* Restore saved Tap to Wake & Raise to Wake preferences to kernel on boot (default ON) */
+        /* Restore saved Tap to Wake, Raise to Wake & Performance Settings to kernel on boot */
         fuxiWriteKernelWake("kern.fuxi_ttw", fuxiLoadPref(@"TapToWake", YES) ? 1 : 0);
         fuxiWriteKernelWake("kern.fuxi_rtw", fuxiLoadPref(@"RaiseToWake", YES) ? 1 : 0);
+        fuxiWriteKernelInt("kern.fuxi_power_mode", fuxiLoadIntPref(@"PowerMode", 0));
+        fuxiWriteKernelWake("kern.fuxi_extreme_thermal", fuxiLoadPref(@"ExtremeThermal", NO) ? 1 : 0);
+        fuxiWriteKernelWake("kern.fuxi_extreme_perf", fuxiLoadPref(@"ExtremePerf", NO) ? 1 : 0);
 
         /* Run boot-time shader integrity check once SpringBoard UI scene is up */
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)),

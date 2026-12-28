@@ -310,3 +310,45 @@ static const char d_fuxi_power_mode[] BDE_DC =
 SYSCTL_PROC(_kern, OID_AUTO, fuxi_power_mode,
             CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
             fuxi_sysctl_power_mode, "I", d_fuxi_power_mode);
+
+/* Extreme thermal bypass (0=normal, 1=remove all software thermal caps) & extreme perf lock (0=normal, 1=lock CPU/L3/Mem/GPU to max). */
+volatile uint32_t fuxi_extreme_thermal = 0u;
+volatile uint32_t fuxi_extreme_perf = 0u;
+
+static int
+fuxi_sysctl_extreme_thermal SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+    int val = (int)__atomic_load_n(&fuxi_extreme_thermal, __ATOMIC_ACQUIRE);
+    const int err = sysctl_handle_int(oidp, &val, 0, req);
+    if (err || !req->newptr) return err;
+    const uint32_t next = val ? 1u : 0u;
+    __atomic_store_n(&fuxi_extreme_thermal, next, __ATOMIC_RELEASE);
+    printf("[fuxi-pm] sysctl kern.fuxi_extreme_thermal=%u\n", next);
+    return 0;
+}
+
+static int
+fuxi_sysctl_extreme_perf SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+    int val = (int)__atomic_load_n(&fuxi_extreme_perf, __ATOMIC_ACQUIRE);
+    const int err = sysctl_handle_int(oidp, &val, 0, req);
+    if (err || !req->newptr) return err;
+    const uint32_t next = val ? 1u : 0u;
+    __atomic_store_n(&fuxi_extreme_perf, next, __ATOMIC_RELEASE);
+    printf("[fuxi-pm] sysctl kern.fuxi_extreme_perf=%u\n", next);
+    return 0;
+}
+
+static const char d_fuxi_extreme_thermal[] BDE_DC =
+    "Xiaomi 13 extreme thermal bypass (0=off, 1=disable software thermal throttling)";
+SYSCTL_PROC(_kern, OID_AUTO, fuxi_extreme_thermal,
+            CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+            fuxi_sysctl_extreme_thermal, "I", d_fuxi_extreme_thermal);
+
+static const char d_fuxi_extreme_perf[] BDE_DC =
+    "Xiaomi 13 extreme performance mode (0=off, 1=lock CPU/L3/DDR/GPU to maximum)";
+SYSCTL_PROC(_kern, OID_AUTO, fuxi_extreme_perf,
+            CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+            fuxi_sysctl_extreme_perf, "I", d_fuxi_extreme_perf);
