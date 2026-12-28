@@ -99,8 +99,11 @@ static inline int sheng_cpufreq_heavy_framing(
     return 0;
 }
 
-/* Decide shared L3 + LPDDR5X/ACV memory BCM tier (0=min, 1=mid, 2=max). */
-static inline uint32_t sheng_cpufreq_mem_tier(
+/* Decide shared L3 + LPDDR5X/ACV memory BCM tier (0=min, 1=mid, 2=max), synced with 3-mode power profile.
+ * Note: d1 has 4 Gold cores so a single 100%-busy Gold thread reports d1_busy_pm == 250; balanced/perf
+ * thresholds recognize 1T memory/compute workloads while keeping idle (busy < 50) strictly at tier 0. */
+static inline uint32_t sheng_cpufreq_mem_tier_ex(
+    uint32_t power_mode,
     int display_on,
     int heavy_framing,
     int boost,
@@ -110,9 +113,35 @@ static inline uint32_t sheng_cpufreq_mem_tier(
     uint32_t sum_busy_pm)
 {
     if (!display_on) return 0u;
-    if (heavy_framing || d2_busy_pm >= 550u || d1_busy_pm >= 550u || sum_busy_pm >= 3000u) return 2u;
-    if (boost || d2_busy_pm >= 250u || d1_busy_pm >= 300u || d0_busy_pm >= 500u || sum_busy_pm >= 1500u) return 1u;
+    if (power_mode == 1u) {
+        /* Power Save (省电): conservative LPDDR5X tiering, zero idle cost. */
+        if (heavy_framing || d2_busy_pm >= 750u || d1_busy_pm >= 600u || sum_busy_pm >= 3200u) return 2u;
+        if (boost || d2_busy_pm >= 350u || d1_busy_pm >= 300u || d0_busy_pm >= 600u || sum_busy_pm >= 1600u) return 1u;
+        return 0u;
+    }
+    if (power_mode == 2u) {
+        /* Performance (性能): immediate LPDDR5X-8533 tier 2 on any 1T/MT compute or HID burst, idle still tier 0. */
+        if (heavy_framing || boost || d2_busy_pm >= 250u || d1_busy_pm >= 150u || sum_busy_pm >= 1000u) return 2u;
+        if (d2_busy_pm >= 100u || d1_busy_pm >= 100u || d0_busy_pm >= 300u || sum_busy_pm >= 500u) return 1u;
+        return 0u;
+    }
+    /* Balanced (均衡): full LPDDR5X-8533 on 1T Gold/Prime load (1 full Gold core: d1>=245 && sum>=850) while light/idle stays tier 0. */
+    if (heavy_framing || d2_busy_pm >= 400u || (d1_busy_pm >= 245u && sum_busy_pm >= 850u) || sum_busy_pm >= 1800u) return 2u;
+    if (boost || d2_busy_pm >= 200u || d1_busy_pm >= 280u || d0_busy_pm >= 480u || sum_busy_pm >= 1200u) return 1u;
     return 0u;
+}
+
+static inline uint32_t sheng_cpufreq_mem_tier(
+    int display_on,
+    int heavy_framing,
+    int boost,
+    uint32_t d0_busy_pm,
+    uint32_t d1_busy_pm,
+    uint32_t d2_busy_pm,
+    uint32_t sum_busy_pm)
+{
+    return sheng_cpufreq_mem_tier_ex(0u, display_on, heavy_framing, boost,
+                                     d0_busy_pm, d1_busy_pm, d2_busy_pm, sum_busy_pm);
 }
 
 /* Domain-aware active thermal cap (% of non-turbo max), aligned with SM8550 silicon / MiCode kalama-thermal.dtsi

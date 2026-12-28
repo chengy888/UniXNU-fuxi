@@ -22,6 +22,10 @@ Subsystem status and hardware verification records are maintained in [porting.to
 ## Changelog
 
 ### 2026-12-28
+- **Ultimate Benchmark / CPU / GPU / DPU Scheduling & 3-Mode Performance Settings Sync (`ThermalPolicy.h`, `CpuFreqProbe.cpp`, `GpuDcvsPolicy.h`, `NativeMetal` `fuxi/perf-ultimate`, `QcomDpu9FuxiScanout.cpp`)**:
+  - Rebased `NativeMetal` onto `UniXNU/NativeMetal` `origin/main` (including `fuxi/ycbcr-csc-turnip`, PR #138 A740 VSC GMEM, PR #140, PR #144 direct GPU ring IB1 / O(1) `batch_builder` / RO GlobalAddr `ACCESS_CAN_REORDER` / fast static-init prologue, and PR #145 `_hasIosurfaceBacking` fastpath) with all fuxi perf/WebGPU fixes plus ported `metal-plan` O(1) pass-hoist first-slot indexing and narrowed Clean-state cache maintenance (50/50 Rust tests passing).
+  - Synced 3-mode Performance Settings (`Power Save` / `Balanced` / `Performance`) with mode-aware LPDDR5X `MemBCM` tiering (`sheng_cpufreq_mem_tier_ex` fixing 1T Gold memory starvation while preserving Tier-0 idle), 3-mode `fastRampBusy` / `boostBusyMin` / Prime X3 3.187 GHz burst ceiling under Xiaomi official skin-temp protection, and 3-mode GPU DCVS active/idle floors.
+  - Preserved bootloader `VIG_0` LLCC `kSsppSysCache` configuration across all active DPU 9.0 SSPP pipes in `QcomDpu9FuxiScanout.cpp` (14/14 DPU host suites passing).
 - **APNs `apsd` P12 Push Restoration (`upstream-patches/AppleAuthStore-fuxi-prefs.patch`)**:
   - Merged `backup/pre-upstream-4k` APNs fixes into `AppleAuthStoreCompat.mm`: added metaclass (`+`) fallback hooks for all 4 `APSIdentityUtilities` methods (`baaPushIdentityEnabled`, `useMultiIdentityProvider`, `deviceIdentitySupported`, `albertIdentitySupported`), restored all 5 P12/pass search paths (`/private/var/db/unixnu-auth`, `/usr/lib`, `/private/var/ngpu/fp-engines`, `/private/var/hakios_sapd`, `/private/var/mobile/Library/ApplePushService`), and relaxed `0644`/`0640` stat checks so imported P12 identities load cleanly in `apsd`.
 - **Xiaomi Official Battery Health in Settings → Battery → Battery Health & Charging (`package/jb/FuxiDisplayWake.m`)**:

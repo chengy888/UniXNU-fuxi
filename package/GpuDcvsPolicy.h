@@ -265,20 +265,21 @@ static inline ShengGpuDcvsConfig sheng_gpu_dcvs_effective_config_ex(
 
     if (power_mode == SHENG_GPU_PM_LOW_POWER) {
         cfg.floor = 1u;
-        if (cfg.active_floor > 3u) cfg.active_floor = 3u;
+        cfg.active_floor = 1u;
         if (cfg.max_level > 5u) cfg.max_level = 5u;
         cfg.display_wake = false;
         cfg.allow_boost = false;
-        if (cfg.idle_ns > 200000000ull) cfg.idle_ns = 200000000ull;
+        if (cfg.idle_ns > 150000000ull) cfg.idle_ns = 150000000ull;
         /* Power Save: 1 thermal tier cooler (-5 C). */
         if (cfg.max_mc > 75000) cfg.max_mc -= 5000;
     } else if (power_mode == SHENG_GPU_PM_HIGH_POWER) {
         /* Performance: 1 GPU performance tier higher + 1 thermal tier warmer (+5 C, <= 103 C safe ceiling). */
         if (cfg.floor < 3u) cfg.floor = 3u;
-        if (cfg.active_floor < 5u) cfg.active_floor = 5u;
+        if (cfg.active_floor < 6u) cfg.active_floor = 6u;
         cfg.max_level = SHENG_GPU_TOP;
         cfg.display_wake = true;
         cfg.allow_boost = true;
+        if (cfg.idle_ns < 600000000ull) cfg.idle_ns = 600000000ull;
         if (cfg.max_mc <= 98000) cfg.max_mc += 5000;
         else if (cfg.max_mc < 103000) cfg.max_mc = 103000;
     }

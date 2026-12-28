@@ -763,10 +763,18 @@ bool boostAdmitted(unsigned d, uint64_t nowNs, uint32_t stateKHz, uint32_t voted
         gBoostThermalLatched[d] = true;
         return false;
     }
-    const int32_t modeOff = fuxi_thermal_mode_offset_mc(readPowerMode());
+    const uint32_t pmode = readPowerMode();
+    const int32_t modeOff = fuxi_thermal_mode_offset_mc(pmode);
     int32_t effBoostMaxMc = gBoostMaxMc + modeOff;
-    if (effBoostMaxMc > 103000) effBoostMaxMc = 103000;
     int32_t effBoostResumeMc = gBoostResumeMc + modeOff;
+    if (!gThermalLegacy) {
+        /* Allow Prime X3 3.187 GHz 1T bursts under official skin-temp protection (39 C balanced / 44 C perf). */
+        const int32_t minDieMax = (pmode == SHENG_PM_HIGH_POWER) ? 93000 : 85000;
+        const int32_t minDieRes = minDieMax - 5000;
+        if (effBoostMaxMc < minDieMax) effBoostMaxMc = minDieMax;
+        if (effBoostResumeMc < minDieRes) effBoostResumeMc = minDieRes;
+    }
+    if (effBoostMaxMc > 103000) effBoostMaxMc = 103000;
     if (effBoostResumeMc > 98000) effBoostResumeMc = 98000;
     if (gThermalLegacy) {
         if (snap.over_any) {
@@ -1283,7 +1291,8 @@ void governorThread(void *, wait_result_t) {
             const uint32_t curKHz = levelKHz(l, cur[d]);
             const uint32_t stateKHz = (rd32(w.va, kRegDomainState) & 0xff) * kXoKHz;
             unsigned want = effMax;
-            const uint64_t fastRampBusy = highPerf ? 550ull : 700ull;
+            const uint64_t fastRampBusy = (powerMode == SHENG_PM_LOW_POWER) ? 750ull
+                : (highPerf ? 480ull : 600ull);
             if (busy[d] < fastRampBusy) {
                 const uint64_t need = (uint64_t)curKHz * busy[d] * 150 / 100000;
                 want = 0;
@@ -1350,8 +1359,8 @@ void governorThread(void *, wait_result_t) {
                               &sheng_thermal_boost_snapshot ? &tsnap : nullptr, tsnapHave) &&
                 !d2MultiGoldRailBlock && !((gameKneeActive || antiLmhActive) && d > 0u);
             const uint64_t boostBusyMin = highPerf
-                ? (d == 2 ? 600ull : 750ull)
-                : ((!gThermalLegacy && d == 2) ? 750ull : 900ull);
+                ? (d == 2 ? 520ull : 680ull)
+                : ((!gThermalLegacy && d == 2) ? 680ull : 820ull);
             if (extremePerf) {
                 want = (l.hasBoost && (extremeTherm || boostAllowed)) ? l.count : nonTurboMax;
             } else if (boostAllowed && busy[d] >= boostBusyMin) {
@@ -1565,15 +1574,15 @@ void governorThread(void *, wait_result_t) {
                 if (armcpu_spi_park_to_boot(0) == 0) spiParked = false;
             }
         }
-        active = heavyFraming || boost || (!panelOff && (busy[1] >= 350 || busy[2] >= 350));
+        active = heavyFraming || boost || (!panelOff && (busy[1] >= (highPerf ? 180 : 220) || busy[2] >= (highPerf ? 200 : 250)));
         if (gMemBcm.ready) {
             lockMemBcm();
             reclaimMemBcmInFlight();
             memTier = gMemBcm.tier;
             const uint64_t memDownHoldNs = (!heavyFraming && !activeGpuLoad && brightSave)
                 ? 120000000ull : 960000000ull;
-            uint32_t wantTier = extremePerf ? 2u : sheng_cpufreq_mem_tier(
-                panelOff ? 0 : 1, heavyFraming ? 1 : 0, boost ? 1 : 0,
+            uint32_t wantTier = extremePerf ? 2u : sheng_cpufreq_mem_tier_ex(
+                powerMode, panelOff ? 0 : 1, heavyFraming ? 1 : 0, boost ? 1 : 0,
                 (uint32_t)busy[0], (uint32_t)busy[1], (uint32_t)busy[2], sumBusyPm);
             uint32_t maxMemTier = extremePerf ? 2u : (gMemBcmGameCapEnabled
                 ? sheng_mem_bcm_effective_max_tier(
