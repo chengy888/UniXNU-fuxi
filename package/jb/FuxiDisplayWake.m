@@ -980,6 +980,346 @@ static id fuxiMakePerfLinkSpecifier(id target) {
     return spec;
 }
 
+/* ---- 3c. iOS 27 SwiftUI GeneralSettingsUI Entry Card Injection ---- */
+/* On iOS 27, Settings -> General uses GeneralSettingsUI.GeneralSettings (SwiftUI UIHostingController
+ * backed by UICollectionView) rather than legacy PSListController. Inject a native iOS 27 grouped
+ * rounded card right below Section 0 (关于本机 / 软件更新) with a gray Settings-style icon. */
+static const NSInteger kFuxiPerfEntryTag = 92442013;
+static const NSInteger kFuxiGeneralCVTag = 92442014;
+static const CGFloat kFuxiPerfEntryHeight = 56.0;
+static const CGFloat kFuxiPerfSlotHeight = 76.0; // card (56) + top/bottom spacing (20)
+
+static UIImage *fuxiRenderGrayEntryIcon(CGSize size) {
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+    fmt.opaque = NO;
+    fmt.scale = [UIScreen mainScreen].scale;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGContextRef c = ctx.CGContext;
+        CGRect rect = CGRectMake(0, 0, size.width, size.height);
+        UIBezierPath *bg = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:size.width * 0.24];
+        [[UIColor colorWithRed:0.557 green:0.557 blue:0.576 alpha:1.0] setFill]; // Apple Settings Gray #8E8E93
+        [bg fill];
+
+        // Crisp white flame silhouette centered inside the gray rounded-square icon
+        CGContextSaveGState(c);
+        CGFloat pad = size.width * 0.16;
+        CGFloat innerW = size.width - pad * 2.0;
+        CGFloat innerH = size.height - pad * 2.0;
+        CGContextTranslateCTM(c, pad, pad);
+        CGContextScaleCTM(c, innerW / 100.0, innerH / 100.0);
+
+        UIBezierPath *flame = [UIBezierPath bezierPath];
+        [flame moveToPoint:CGPointMake(50.0, 95.0)];
+        [flame addCurveToPoint:CGPointMake(16.0, 58.0)
+                 controlPoint1:CGPointMake(28.0, 95.0)
+                 controlPoint2:CGPointMake(16.0, 78.5)];
+        [flame addCurveToPoint:CGPointMake(25.0, 35.0)
+                 controlPoint1:CGPointMake(16.0, 47.0)
+                 controlPoint2:CGPointMake(20.0, 39.5)];
+        [flame addCurveToPoint:CGPointMake(30.8, 43.5)
+                 controlPoint1:CGPointMake(27.8, 33.8)
+                 controlPoint2:CGPointMake(28.6, 40.5)];
+        [flame addCurveToPoint:CGPointMake(55.5, 7.0)
+                 controlPoint1:CGPointMake(29.5, 25.5)
+                 controlPoint2:CGPointMake(40.5, 11.5)];
+        [flame addCurveToPoint:CGPointMake(65.0, 39.5)
+                 controlPoint1:CGPointMake(58.5, 16.5)
+                 controlPoint2:CGPointMake(58.0, 27.5)];
+        [flame addCurveToPoint:CGPointMake(70.8, 32.0)
+                 controlPoint1:CGPointMake(67.8, 40.5)
+                 controlPoint2:CGPointMake(69.2, 34.8)];
+        [flame addCurveToPoint:CGPointMake(83.5, 58.0)
+                 controlPoint1:CGPointMake(77.8, 37.8)
+                 controlPoint2:CGPointMake(83.5, 47.0)];
+        [flame addCurveToPoint:CGPointMake(50.0, 95.0)
+                 controlPoint1:CGPointMake(83.5, 78.5)
+                 controlPoint2:CGPointMake(71.0, 95.0)];
+        [flame closePath];
+        [[UIColor whiteColor] setFill];
+        [flame fill];
+        CGContextRestoreGState(c);
+    }];
+}
+
+@interface FuxiPerfEntryCard : UIControl
+@property (nonatomic, weak) UIViewController *hostVC;
+@property (nonatomic, strong) UIImageView *iconView;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UILabel *valueLabel;
+@property (nonatomic, strong) UIImageView *chevronView;
+- (void)refreshMode;
+@end
+
+@implementation FuxiPerfEntryCard
+
+- (instancetype)initWithHostVC:(UIViewController *)vc {
+    self = [super initWithFrame:CGRectZero];
+    if (self) {
+        _hostVC = vc;
+        self.tag = kFuxiPerfEntryTag;
+        self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+        self.layer.cornerRadius = 22.0;
+        self.layer.masksToBounds = YES;
+
+        _iconView = [[UIImageView alloc] init];
+        _iconView.translatesAutoresizingMaskIntoConstraints = NO;
+        _iconView.contentMode = UIViewContentModeScaleAspectFit;
+        _iconView.userInteractionEnabled = NO;
+        [self addSubview:_iconView];
+
+        _titleLabel = [[UILabel alloc] init];
+        _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        _titleLabel.text = fuxiIsZhLocale() ? @"性能设置" : @"Performance Settings";
+        _titleLabel.font = [UIFont systemFontOfSize:17.0 weight:UIFontWeightRegular];
+        _titleLabel.textColor = [UIColor labelColor];
+        _titleLabel.userInteractionEnabled = NO;
+        [self addSubview:_titleLabel];
+
+        _valueLabel = [[UILabel alloc] init];
+        _valueLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        _valueLabel.font = [UIFont systemFontOfSize:17.0 weight:UIFontWeightRegular];
+        _valueLabel.textColor = [UIColor secondaryLabelColor];
+        _valueLabel.textAlignment = NSTextAlignmentRight;
+        _valueLabel.userInteractionEnabled = NO;
+        [self addSubview:_valueLabel];
+
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:13.0 weight:UIImageSymbolWeightSemibold];
+        _chevronView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right" withConfiguration:cfg]];
+        _chevronView.translatesAutoresizingMaskIntoConstraints = NO;
+        _chevronView.tintColor = [UIColor tertiaryLabelColor];
+        _chevronView.contentMode = UIViewContentModeScaleAspectFit;
+        _chevronView.userInteractionEnabled = NO;
+        [self addSubview:_chevronView];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [_iconView.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:14.0],
+            [_iconView.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [_iconView.widthAnchor constraintEqualToConstant:28.0],
+            [_iconView.heightAnchor constraintEqualToConstant:28.0],
+
+            [_titleLabel.leadingAnchor constraintEqualToAnchor:_iconView.trailingAnchor constant:12.0],
+            [_titleLabel.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+
+            [_chevronView.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-16.0],
+            [_chevronView.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [_chevronView.widthAnchor constraintEqualToConstant:10.0],
+
+            [_valueLabel.trailingAnchor constraintEqualToAnchor:_chevronView.leadingAnchor constant:-8.0],
+            [_valueLabel.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [_valueLabel.leadingAnchor constraintGreaterThanOrEqualToAnchor:_titleLabel.trailingAnchor constant:8.0],
+        ]];
+
+        [self addTarget:self action:@selector(onTapped) forControlEvents:UIControlEventTouchUpInside];
+        [self refreshMode];
+    }
+    return self;
+}
+
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    self.alpha = highlighted ? 0.65 : 1.0;
+}
+
+- (void)refreshMode {
+    int kmode = fuxiReadKernelInt("kern.fuxi_power_mode", fuxiLoadIntPref(@"PowerMode", 0));
+    _iconView.image = fuxiRenderGrayEntryIcon(CGSizeMake(28.0, 28.0));
+    _valueLabel.text = fuxiPerfModeDisplayName(kmode);
+}
+
+- (void)onTapped {
+    UIViewController *vc = _hostVC;
+    if (!vc) return;
+    FuxiPerfSettingsViewController *perfVC = [[FuxiPerfSettingsViewController alloc] init];
+    if (vc.navigationController) {
+        [vc.navigationController pushViewController:perfVC animated:YES];
+    } else {
+        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:perfVC];
+        [vc presentViewController:nav animated:YES completion:nil];
+    }
+}
+
+@end
+
+static UIScrollView *fuxiFindMainScrollView(UIView *root, int depth) {
+    if (!root || depth > 8) return nil;
+    if ([root isKindOfClass:[UICollectionView class]] || [root isKindOfClass:[UITableView class]]) {
+        if (root.bounds.size.width >= 200.0 && root.bounds.size.height >= 200.0) {
+            return (UIScrollView *)root;
+        }
+    }
+    for (UIView *sub in root.subviews) {
+        UIScrollView *found = fuxiFindMainScrollView(sub, depth + 1);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static BOOL fuxiIsGeneralViewController(UIViewController *vc) {
+    if (!vc || [vc isKindOfClass:[UINavigationController class]] ||
+        [vc isKindOfClass:[UITabBarController class]] ||
+        [vc isKindOfClass:[FuxiPerfSettingsViewController class]]) {
+        return NO;
+    }
+    NSString *navTitle = vc.navigationItem.title ?: @"";
+    NSString *vcTitle = vc.title ?: @"";
+    NSString *clsName = NSStringFromClass([vc class]) ?: @"";
+    BOOL titleIsGeneral = [navTitle isEqualToString:@"通用"] || [navTitle isEqualToString:@"General"] ||
+                          [vcTitle isEqualToString:@"通用"] || [vcTitle isEqualToString:@"General"];
+    BOOL clsIsGeneral = ([clsName rangeOfString:@"GeneralSettings" options:NSCaseInsensitiveSearch].location != NSNotFound);
+    if (!titleIsGeneral && !clsIsGeneral) return NO;
+    /* Only match pushed General pane (not root Settings list) */
+    if (vc.navigationController && vc.navigationController.viewControllers.count < 2 && !clsIsGeneral) {
+        return NO;
+    }
+    return YES;
+}
+
+static CGFloat fuxiGeneralSection0MaxY(UICollectionView *cv) {
+    if (!cv || [cv numberOfSections] < 2) return 0.0;
+    NSInteger items = [cv numberOfItemsInSection:0];
+    if (items <= 0) return 0.0;
+    NSIndexPath *last0 = [NSIndexPath indexPathForItem:items - 1 inSection:0];
+    UICollectionViewLayoutAttributes *attr = [cv.collectionViewLayout layoutAttributesForItemAtIndexPath:last0];
+    return attr ? CGRectGetMaxY(attr.frame) : 0.0;
+}
+
+static void fuxiAttachPerfEntryToGeneralVC(UIViewController *vc, BOOL resetOffsetIfNew) {
+    (void)resetOffsetIfNew;
+    if (!fuxiIsGeneralViewController(vc)) return;
+    UIScrollView *sv = fuxiFindMainScrollView(vc.view, 0);
+    if (!sv) return;
+
+    CGFloat w = sv.bounds.size.width;
+    if (w < 200.0) return;
+
+    FuxiPerfEntryCard *card = (FuxiPerfEntryCard *)[sv viewWithTag:kFuxiPerfEntryTag];
+    BOOL isNew = NO;
+    if (!card || ![card isKindOfClass:[FuxiPerfEntryCard class]]) {
+        card = [[FuxiPerfEntryCard alloc] initWithHostVC:vc];
+        [sv addSubview:card];
+        isNew = YES;
+    } else {
+        card.hostVC = vc;
+        [card refreshMode];
+    }
+
+    if ([sv isKindOfClass:[UICollectionView class]]) {
+        UICollectionView *cv = (UICollectionView *)sv;
+        BOOL tagChanged = (cv.tag != kFuxiGeneralCVTag);
+        cv.tag = kFuxiGeneralCVTag;
+        if (tagChanged || isNew) {
+            [cv.collectionViewLayout invalidateLayout];
+        }
+        CGFloat sec0MaxY = fuxiGeneralSection0MaxY(cv);
+        if (sec0MaxY > 10.0) {
+            /* Place cleanly right below Section 0 (关于本机 / 软件更新) */
+            card.frame = CGRectMake(16.0, sec0MaxY + 12.0, w - 32.0, kFuxiPerfEntryHeight);
+            [sv bringSubviewToFront:card];
+            return;
+        }
+    }
+
+    /* Fallback if section 0 geometry is not yet ready */
+    card.frame = CGRectMake(16.0, 140.0, w - 32.0, kFuxiPerfEntryHeight);
+    [sv bringSubviewToFront:card];
+}
+
+static CGSize (*gOrigCVLContentSize)(id, SEL);
+static CGSize fuxiCVLContentSize(id self, SEL cmd) {
+    CGSize sz = gOrigCVLContentSize ? gOrigCVLContentSize(self, cmd) : CGSizeZero;
+    UICollectionView *cv = [self respondsToSelector:@selector(collectionView)]
+        ? ((UICollectionView *(*)(id, SEL))objc_msgSend)(self, @selector(collectionView)) : nil;
+    if (cv && cv.tag == kFuxiGeneralCVTag && [cv numberOfSections] >= 2) {
+        sz.height += kFuxiPerfSlotHeight;
+    }
+    return sz;
+}
+
+static NSArray *(*gOrigCVLElementsInRect)(id, SEL, CGRect);
+static NSArray *fuxiCVLElementsInRect(id self, SEL cmd, CGRect rect) {
+    UICollectionView *cv = [self respondsToSelector:@selector(collectionView)]
+        ? ((UICollectionView *(*)(id, SEL))objc_msgSend)(self, @selector(collectionView)) : nil;
+    if (!cv || cv.tag != kFuxiGeneralCVTag || [cv numberOfSections] < 2) {
+        return gOrigCVLElementsInRect ? gOrigCVLElementsInRect(self, cmd, rect) : nil;
+    }
+    /* Expand query rect upward by kFuxiPerfSlotHeight so shifted-down cells remain included */
+    CGRect query = CGRectMake(rect.origin.x, rect.origin.y - kFuxiPerfSlotHeight,
+                              rect.size.width, rect.size.height + kFuxiPerfSlotHeight);
+    NSArray *orig = gOrigCVLElementsInRect ? gOrigCVLElementsInRect(self, cmd, query) : nil;
+    if (!orig) return nil;
+    NSMutableArray *shifted = [NSMutableArray arrayWithCapacity:orig.count];
+    CGFloat sec0MaxY = 0.0;
+    for (UICollectionViewLayoutAttributes *a in orig) {
+        UICollectionViewLayoutAttributes *copy = [a copy];
+        if (copy.indexPath.section == 0 && copy.representedElementCategory == UICollectionElementCategoryCell) {
+            CGFloat m = CGRectGetMaxY(copy.frame);
+            if (m > sec0MaxY) sec0MaxY = m;
+        }
+        if (copy.indexPath.section >= 1) {
+            CGRect f = copy.frame;
+            f.origin.y += kFuxiPerfSlotHeight;
+            copy.frame = f;
+        }
+        [shifted addObject:copy];
+    }
+    if (sec0MaxY > 10.0) {
+        UIView *card = [cv viewWithTag:kFuxiPerfEntryTag];
+        if (card) {
+            card.frame = CGRectMake(16.0, sec0MaxY + 12.0, cv.bounds.size.width - 32.0, kFuxiPerfEntryHeight);
+            [cv bringSubviewToFront:card];
+        }
+    }
+    return shifted;
+}
+
+static UICollectionViewLayoutAttributes *(*gOrigCVLItemAt)(id, SEL, NSIndexPath *);
+static UICollectionViewLayoutAttributes *fuxiCVLItemAt(id self, SEL cmd, NSIndexPath *ip) {
+    UICollectionViewLayoutAttributes *a = gOrigCVLItemAt ? gOrigCVLItemAt(self, cmd, ip) : nil;
+    if (!a) return nil;
+    UICollectionView *cv = [self respondsToSelector:@selector(collectionView)]
+        ? ((UICollectionView *(*)(id, SEL))objc_msgSend)(self, @selector(collectionView)) : nil;
+    if (cv && cv.tag == kFuxiGeneralCVTag && [cv numberOfSections] >= 2 && ip.section >= 1) {
+        UICollectionViewLayoutAttributes *copy = [a copy];
+        CGRect f = copy.frame;
+        f.origin.y += kFuxiPerfSlotHeight;
+        copy.frame = f;
+        return copy;
+    }
+    return a;
+}
+
+static void (*gOrigUIVCViewWillAppear)(id, SEL, BOOL);
+static void fuxiUIVCViewWillAppear(id self, SEL cmd, BOOL animated) {
+    if (gOrigUIVCViewWillAppear) gOrigUIVCViewWillAppear(self, cmd, animated);
+    if ([self isKindOfClass:[UIViewController class]]) {
+        fuxiAttachPerfEntryToGeneralVC((UIViewController *)self, YES);
+    }
+}
+
+static void (*gOrigUIVCViewDidAppear)(id, SEL, BOOL);
+static void fuxiUIVCViewDidAppear(id self, SEL cmd, BOOL animated) {
+    if (gOrigUIVCViewDidAppear) gOrigUIVCViewDidAppear(self, cmd, animated);
+    if ([self isKindOfClass:[UIViewController class]]) {
+        UIViewController *vc = (UIViewController *)self;
+        fuxiAttachPerfEntryToGeneralVC(vc, YES);
+        if (fuxiIsGeneralViewController(vc)) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(150 * NSEC_PER_MSEC)),
+                           dispatch_get_main_queue(), ^{
+                fuxiAttachPerfEntryToGeneralVC(vc, YES);
+            });
+        }
+    }
+}
+
+static void (*gOrigUIVCViewDidLayout)(id, SEL);
+static void fuxiUIVCViewDidLayout(id self, SEL cmd) {
+    if (gOrigUIVCViewDidLayout) gOrigUIVCViewDidLayout(self, cmd);
+    if ([self isKindOfClass:[UIViewController class]]) {
+        fuxiAttachPerfEntryToGeneralVC((UIViewController *)self, NO);
+    }
+}
+
 static void fuxiInjectMissingSpecifiers(id controller) {
     if (!controller || ![controller respondsToSelector:sel_registerName("specifiers")]) return;
     id raw = ((id (*)(id, SEL))objc_msgSend)(controller, sel_registerName("specifiers"));
@@ -1250,6 +1590,13 @@ static void installHooks(void) {
         hookInstance("PSSpecifier", "performSetterWithValue:", (IMP)fuxiPerformSetter, (IMP *)&gOrigPerformSetter);
         hookInstance("DBSDisplayAndBrightnessSettingsController", "setRaiseToWake:specifier:", (IMP)fuxiSetRaiseToWake, (IMP *)&gOrigSetRaiseToWake);
         hookInstance("DBSSettingsController", "setRaiseToWake:specifier:", (IMP)fuxiSetRaiseToWake, (IMP *)&gOrigSetRaiseToWake);
+        /* Hook UIViewController + UICollectionViewCompositionalLayout for iOS 27 SwiftUI GeneralSettingsUI pane */
+        hookInstance("UIViewController", "viewWillAppear:", (IMP)fuxiUIVCViewWillAppear, (IMP *)&gOrigUIVCViewWillAppear);
+        hookInstance("UIViewController", "viewDidAppear:", (IMP)fuxiUIVCViewDidAppear, (IMP *)&gOrigUIVCViewDidAppear);
+        hookInstance("UIViewController", "viewDidLayoutSubviews", (IMP)fuxiUIVCViewDidLayout, (IMP *)&gOrigUIVCViewDidLayout);
+        hookInstance("UICollectionViewCompositionalLayout", "collectionViewContentSize", (IMP)fuxiCVLContentSize, (IMP *)&gOrigCVLContentSize);
+        hookInstance("UICollectionViewCompositionalLayout", "layoutAttributesForElementsInRect:", (IMP)fuxiCVLElementsInRect, (IMP *)&gOrigCVLElementsInRect);
+        hookInstance("UICollectionViewCompositionalLayout", "layoutAttributesForItemAtIndexPath:", (IMP)fuxiCVLItemAt, (IMP *)&gOrigCVLItemAt);
     }
 }
 
