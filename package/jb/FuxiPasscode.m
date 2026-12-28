@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
 /*
  * The device passcode, built into the system: libhakios-passcode.dylib, put into SpringBoard and Settings (Preferences) by
  * the kernel (etc/inject.conf). This phone has no Secure Enclave and no real keybag (MKB_INIT "Can't load secure keybag",

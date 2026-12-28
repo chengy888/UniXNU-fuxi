@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
 import SwiftUI
 import AppKit
 import Foundation

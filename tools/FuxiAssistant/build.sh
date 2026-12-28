@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause-Patent
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause-Patent
 """Minimal macOS /var/run/usbmuxd TCP port forwarder (like iproxy) with zero external deps."""
 import plistlib, select, socket, struct, sys, threading
 
