@@ -1175,13 +1175,18 @@ static BOOL fuxiIsGeneralViewController(UIViewController *vc) {
     return YES;
 }
 
-static CGFloat fuxiGeneralSection0MaxY(UICollectionView *cv) {
-    if (!cv || [cv numberOfSections] < 2) return 0.0;
-    NSInteger items = [cv numberOfItemsInSection:0];
+static CGFloat fuxiGeneralAnchorSectionMaxY(UICollectionView *cv, NSInteger anchorSec) {
+    if (!cv || [cv numberOfSections] <= anchorSec + 1) return 0.0;
+    NSInteger items = [cv numberOfItemsInSection:anchorSec];
     if (items <= 0) return 0.0;
-    NSIndexPath *last0 = [NSIndexPath indexPathForItem:items - 1 inSection:0];
-    UICollectionViewLayoutAttributes *attr = [cv.collectionViewLayout layoutAttributesForItemAtIndexPath:last0];
+    NSIndexPath *last = [NSIndexPath indexPathForItem:items - 1 inSection:anchorSec];
+    UICollectionViewLayoutAttributes *attr = [cv.collectionViewLayout layoutAttributesForItemAtIndexPath:last];
     return attr ? CGRectGetMaxY(attr.frame) : 0.0;
+}
+
+static NSInteger fuxiGeneralAnchorSection(UICollectionView *cv) {
+    /* On iOS 27 General: Section 0 is the "通用" intro card, Section 1 is 关于本机/软件更新/iPhone储存空间. */
+    return ([cv numberOfSections] >= 3) ? 1 : 0;
 }
 
 static void fuxiAttachPerfEntryToGeneralVC(UIViewController *vc, BOOL resetOffsetIfNew) {
@@ -1211,17 +1216,18 @@ static void fuxiAttachPerfEntryToGeneralVC(UIViewController *vc, BOOL resetOffse
         if (tagChanged || isNew) {
             [cv.collectionViewLayout invalidateLayout];
         }
-        CGFloat sec0MaxY = fuxiGeneralSection0MaxY(cv);
-        if (sec0MaxY > 10.0) {
-            /* Place cleanly right below Section 0 (关于本机 / 软件更新) */
-            card.frame = CGRectMake(16.0, sec0MaxY + 12.0, w - 32.0, kFuxiPerfEntryHeight);
+        NSInteger anchorSec = fuxiGeneralAnchorSection(cv);
+        CGFloat anchorMaxY = fuxiGeneralAnchorSectionMaxY(cv, anchorSec);
+        if (anchorMaxY > 10.0) {
+            /* Place cleanly right below Section 1 (关于本机 / 软件更新 / iPhone储存空间) */
+            card.frame = CGRectMake(16.0, anchorMaxY + 12.0, w - 32.0, kFuxiPerfEntryHeight);
             [sv bringSubviewToFront:card];
             return;
         }
     }
 
-    /* Fallback if section 0 geometry is not yet ready */
-    card.frame = CGRectMake(16.0, 140.0, w - 32.0, kFuxiPerfEntryHeight);
+    /* Fallback if section geometry is not yet ready */
+    card.frame = CGRectMake(16.0, 320.0, w - 32.0, kFuxiPerfEntryHeight);
     [sv bringSubviewToFront:card];
 }
 
@@ -1243,30 +1249,31 @@ static NSArray *fuxiCVLElementsInRect(id self, SEL cmd, CGRect rect) {
     if (!cv || cv.tag != kFuxiGeneralCVTag || [cv numberOfSections] < 2) {
         return gOrigCVLElementsInRect ? gOrigCVLElementsInRect(self, cmd, rect) : nil;
     }
+    const NSInteger anchorSec = fuxiGeneralAnchorSection(cv);
     /* Expand query rect upward by kFuxiPerfSlotHeight so shifted-down cells remain included */
     CGRect query = CGRectMake(rect.origin.x, rect.origin.y - kFuxiPerfSlotHeight,
                               rect.size.width, rect.size.height + kFuxiPerfSlotHeight);
     NSArray *orig = gOrigCVLElementsInRect ? gOrigCVLElementsInRect(self, cmd, query) : nil;
     if (!orig) return nil;
     NSMutableArray *shifted = [NSMutableArray arrayWithCapacity:orig.count];
-    CGFloat sec0MaxY = 0.0;
+    CGFloat anchorMaxY = 0.0;
     for (UICollectionViewLayoutAttributes *a in orig) {
         UICollectionViewLayoutAttributes *copy = [a copy];
-        if (copy.indexPath.section == 0 && copy.representedElementCategory == UICollectionElementCategoryCell) {
+        if (copy.indexPath.section == anchorSec && copy.representedElementCategory == UICollectionElementCategoryCell) {
             CGFloat m = CGRectGetMaxY(copy.frame);
-            if (m > sec0MaxY) sec0MaxY = m;
+            if (m > anchorMaxY) anchorMaxY = m;
         }
-        if (copy.indexPath.section >= 1) {
+        if (copy.indexPath.section > anchorSec) {
             CGRect f = copy.frame;
             f.origin.y += kFuxiPerfSlotHeight;
             copy.frame = f;
         }
         [shifted addObject:copy];
     }
-    if (sec0MaxY > 10.0) {
+    if (anchorMaxY > 10.0) {
         UIView *card = [cv viewWithTag:kFuxiPerfEntryTag];
         if (card) {
-            card.frame = CGRectMake(16.0, sec0MaxY + 12.0, cv.bounds.size.width - 32.0, kFuxiPerfEntryHeight);
+            card.frame = CGRectMake(16.0, anchorMaxY + 12.0, cv.bounds.size.width - 32.0, kFuxiPerfEntryHeight);
             [cv bringSubviewToFront:card];
         }
     }
@@ -1279,7 +1286,7 @@ static UICollectionViewLayoutAttributes *fuxiCVLItemAt(id self, SEL cmd, NSIndex
     if (!a) return nil;
     UICollectionView *cv = [self respondsToSelector:@selector(collectionView)]
         ? ((UICollectionView *(*)(id, SEL))objc_msgSend)(self, @selector(collectionView)) : nil;
-    if (cv && cv.tag == kFuxiGeneralCVTag && [cv numberOfSections] >= 2 && ip.section >= 1) {
+    if (cv && cv.tag == kFuxiGeneralCVTag && [cv numberOfSections] >= 2 && ip.section > fuxiGeneralAnchorSection(cv)) {
         UICollectionViewLayoutAttributes *copy = [a copy];
         CGRect f = copy.frame;
         f.origin.y += kFuxiPerfSlotHeight;
@@ -1289,14 +1296,6 @@ static UICollectionViewLayoutAttributes *fuxiCVLItemAt(id self, SEL cmd, NSIndex
     return a;
 }
 
-static void (*gOrigUIVCViewWillAppear)(id, SEL, BOOL);
-static void fuxiUIVCViewWillAppear(id self, SEL cmd, BOOL animated) {
-    if (gOrigUIVCViewWillAppear) gOrigUIVCViewWillAppear(self, cmd, animated);
-    if ([self isKindOfClass:[UIViewController class]]) {
-        fuxiAttachPerfEntryToGeneralVC((UIViewController *)self, YES);
-    }
-}
-
 static void (*gOrigUIVCViewDidAppear)(id, SEL, BOOL);
 static void fuxiUIVCViewDidAppear(id self, SEL cmd, BOOL animated) {
     if (gOrigUIVCViewDidAppear) gOrigUIVCViewDidAppear(self, cmd, animated);
@@ -1304,7 +1303,7 @@ static void fuxiUIVCViewDidAppear(id self, SEL cmd, BOOL animated) {
         UIViewController *vc = (UIViewController *)self;
         fuxiAttachPerfEntryToGeneralVC(vc, YES);
         if (fuxiIsGeneralViewController(vc)) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(150 * NSEC_PER_MSEC)),
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120 * NSEC_PER_MSEC)),
                            dispatch_get_main_queue(), ^{
                 fuxiAttachPerfEntryToGeneralVC(vc, YES);
             });
@@ -1590,8 +1589,7 @@ static void installHooks(void) {
         hookInstance("PSSpecifier", "performSetterWithValue:", (IMP)fuxiPerformSetter, (IMP *)&gOrigPerformSetter);
         hookInstance("DBSDisplayAndBrightnessSettingsController", "setRaiseToWake:specifier:", (IMP)fuxiSetRaiseToWake, (IMP *)&gOrigSetRaiseToWake);
         hookInstance("DBSSettingsController", "setRaiseToWake:specifier:", (IMP)fuxiSetRaiseToWake, (IMP *)&gOrigSetRaiseToWake);
-        /* Hook UIViewController + UICollectionViewCompositionalLayout for iOS 27 SwiftUI GeneralSettingsUI pane */
-        hookInstance("UIViewController", "viewWillAppear:", (IMP)fuxiUIVCViewWillAppear, (IMP *)&gOrigUIVCViewWillAppear);
+        /* Hook UIViewController (viewDidAppear/viewDidLayout only — never clobber PSListController viewWillAppear) + UICollectionViewCompositionalLayout for iOS 27 SwiftUI GeneralSettingsUI pane */
         hookInstance("UIViewController", "viewDidAppear:", (IMP)fuxiUIVCViewDidAppear, (IMP *)&gOrigUIVCViewDidAppear);
         hookInstance("UIViewController", "viewDidLayoutSubviews", (IMP)fuxiUIVCViewDidLayout, (IMP *)&gOrigUIVCViewDidLayout);
         hookInstance("UICollectionViewCompositionalLayout", "collectionViewContentSize", (IMP)fuxiCVLContentSize, (IMP *)&gOrigCVLContentSize);
