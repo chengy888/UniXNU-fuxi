@@ -22,6 +22,8 @@ Subsystem status and hardware verification records are maintained in [porting.to
 ## Changelog
 
 ### 2026-12-28
+- **APNs `apsd` P12 Push Restoration (`upstream-patches/AppleAuthStore-fuxi-prefs.patch`)**:
+  - Merged `backup/pre-upstream-4k` APNs fixes into `AppleAuthStoreCompat.mm`: added metaclass (`+`) fallback hooks for all 4 `APSIdentityUtilities` methods (`baaPushIdentityEnabled`, `useMultiIdentityProvider`, `deviceIdentitySupported`, `albertIdentitySupported`), restored all 5 P12/pass search paths (`/private/var/db/unixnu-auth`, `/usr/lib`, `/private/var/ngpu/fp-engines`, `/private/var/hakios_sapd`, `/private/var/mobile/Library/ApplePushService`), and relaxed `0644`/`0640` stat checks so imported P12 identities load cleanly in `apsd`.
 - **Xiaomi Official Battery Health in Settings → Battery → Battery Health & Charging (`package/jb/FuxiDisplayWake.m`)**:
   - Wired Xiaomi 13 HyperOS 3 (`com.miui.securitycenter.apk`) official battery health logic into **Settings → Battery → Battery Health & Charging (`设置 → 电池 → 电池健康与充电`)** via `libfuxi-display-wake.dylib` using live `IOKit` `AppleSmartBattery` BMS telemetry (`FullChargeCapacity / DesignCapacity`, 4-tier health/temperature status, and `SpringBoard` per-day `IsCharging` rising-edge counter), displaying in exact top-to-bottom order (auto-refreshing every 3 s): **电池健康度**, **电池温度**, **今日充电次数**, **出厂设计容量**, and **实际电池容量**.
 - **iOS Settings → General → Performance Settings UI & Extreme Thermal / Extreme Performance Switches (`package/jb/FuxiDisplayWake.m`, `package/{BootDiagExport.c,CpuFreqProbe.cpp,GpuPowerProbe.cpp}`)**:

@@ -1,7 +1,27 @@
 diff --git a/compat/AppleAuthStoreCompat.mm b/compat/AppleAuthStoreCompat.mm
-index 51860c7..c129f82 100644
+index 51860c7..c2c5f9e 100644
 --- a/compat/AppleAuthStoreCompat.mm
 +++ b/compat/AppleAuthStoreCompat.mm
+@@ -2870,8 +2870,8 @@ static inline __attribute__((unused)) bool
+ 	if ((st_mode & RW_POSIX_MODE_IFMT) != RW_POSIX_MODE_IFREG) {
+ 		return false;
+ 	}
+-	/* Reject group-writable, world-readable, or world-writable private-key P12 files. */
+-	if ((st_mode & (RW_POSIX_MODE_IWGRP | RW_POSIX_MODE_IROTH | RW_POSIX_MODE_IWOTH)) != 0u) {
++	/* Reject world-writable P12 files; allow 0600/0640/0644 so FuxiAssistant/addon-staged P12 works. */
++	if ((st_mode & RW_POSIX_MODE_IWOTH) != 0u) {
+ 		return false;
+ 	}
+ 	if (st_size < RW_APSD_P12_MIN_BYTES || st_size > RW_APSD_P12_MAX_BYTES) {
+@@ -2886,7 +2886,7 @@ static inline __attribute__((unused)) bool
+ 	if ((st_mode & RW_POSIX_MODE_IFMT) != RW_POSIX_MODE_IFREG) {
+ 		return false;
+ 	}
+-	if ((st_mode & (RW_POSIX_MODE_IWGRP | RW_POSIX_MODE_IROTH | RW_POSIX_MODE_IWOTH)) != 0u) {
++	if ((st_mode & RW_POSIX_MODE_IWOTH) != 0u) {
+ 		return false;
+ 	}
+ 	if (st_size < 0LL || st_size > RW_APSD_PASS_MAX_BYTES) {
 @@ -10218,6 +10218,13 @@ static BOOL hook_kb_import_legacy(id self, SEL _cmd, id data, NSError *__autorel
  					rw_log("unixnu_auth[%s]: AAAbsintheSigner bridge unavailable/timeout -> orig fallback (in_len=%zu)\n",
  					    g_proc, in_len);
@@ -46,7 +66,75 @@ index 51860c7..c129f82 100644
  	}
  	if (rw_aa_should_skip_absinthe_ex(rw_anisette_configured_url() != nil, completion != nil, nac_bridge_active)) {
  		if (__atomic_fetch_add(&g_aa_absinthe_log_cnt, 1, __ATOMIC_RELAXED) < 4) {
-@@ -15992,6 +16004,8 @@ typedef id (*rw_ckp_init_id_type_fn_t)(__attribute__((ns_consumed)) id, SEL, NSS
+@@ -14900,12 +14912,18 @@ typedef id (*rw_ckp_init_id_type_fn_t)(__attribute__((ns_consumed)) id, SEL, NSS
+ static void
+ rw_apsd_load_p12_locked(void)
+ {
+-	static const char *const k_p12_paths[2] = {
++	static const char *const k_p12_paths[5] = {
+ 		RW_APSD_IDENTITY_P12_PRIMARY,
++		"/usr/lib/apns_identity.p12",
++		"/private/var/ngpu/fp-engines/apns_identity.p12",
++		"/private/var/hakios_sapd/apns_identity.p12",
+ 		RW_APSD_IDENTITY_P12_FALLBACK,
+ 	};
+-	static const char *const k_pass_paths[2] = {
++	static const char *const k_pass_paths[5] = {
+ 		RW_APSD_IDENTITY_PASS_PRIMARY,
++		"/usr/lib/apns_identity.pass",
++		"/private/var/ngpu/fp-engines/apns_identity.pass",
++		"/private/var/hakios_sapd/apns_identity.pass",
+ 		RW_APSD_IDENTITY_PASS_FALLBACK,
+ 	};
+ 	uint8_t *p12_buf = (uint8_t *)malloc((size_t)RW_APSD_P12_MAX_BYTES);
+@@ -14915,7 +14933,7 @@ typedef id (*rw_ckp_init_id_type_fn_t)(__attribute__((ns_consumed)) id, SEL, NSS
+ 	size_t p12_len = 0u;
+ 	int chosen_idx = -1;
+ 	int last_err = ENOENT;
+-	for (int i = 0; i < 2; i++) {
++	for (int i = 0; i < 5; i++) {
+ 		int err = 0;
+ 		if (rw_apsd_read_file_checked(k_p12_paths[i], true, p12_buf,
+ 		    (size_t)RW_APSD_P12_MAX_BYTES, &p12_len, &err)) {
+@@ -15126,14 +15144,29 @@ typedef id (*rw_ckp_init_id_type_fn_t)(__attribute__((ns_consumed)) id, SEL, NSS
+ 	}
+ 	int cnt = 0;
+ 	if (objc_getClass("APSIdentityUtilities") != Nil) {
+-		cnt += rw_hook_method("APSIdentityUtilities", "baaPushIdentityEnabled", false,
+-		    (IMP)hook_aps_util_baa_enabled, (IMP *)&orig_aps_util_baa_enabled) ? 1 : 0;
+-		cnt += rw_hook_method("APSIdentityUtilities", "useMultiIdentityProvider", false,
+-		    (IMP)hook_aps_util_use_multi, (IMP *)&orig_aps_util_use_multi) ? 1 : 0;
+-		cnt += rw_hook_method("APSIdentityUtilities", "deviceIdentitySupported", false,
+-		    (IMP)hook_aps_util_dev_id_supported, (IMP *)&orig_aps_util_dev_id_supported) ? 1 : 0;
+-		cnt += rw_hook_method("APSIdentityUtilities", "albertIdentitySupported", false,
+-		    (IMP)hook_aps_util_albert_supported, (IMP *)&orig_aps_util_albert_supported) ? 1 : 0;
++		bool h_baa = rw_hook_method("APSIdentityUtilities", "baaPushIdentityEnabled", false,
++		    (IMP)hook_aps_util_baa_enabled, (IMP *)&orig_aps_util_baa_enabled);
++		if (!h_baa) h_baa = rw_hook_method("APSIdentityUtilities", "baaPushIdentityEnabled", true,
++		    (IMP)hook_aps_util_baa_enabled, (IMP *)&orig_aps_util_baa_enabled);
++		cnt += h_baa ? 1 : 0;
++
++		bool h_multi = rw_hook_method("APSIdentityUtilities", "useMultiIdentityProvider", false,
++		    (IMP)hook_aps_util_use_multi, (IMP *)&orig_aps_util_use_multi);
++		if (!h_multi) h_multi = rw_hook_method("APSIdentityUtilities", "useMultiIdentityProvider", true,
++		    (IMP)hook_aps_util_use_multi, (IMP *)&orig_aps_util_use_multi);
++		cnt += h_multi ? 1 : 0;
++
++		bool h_dev = rw_hook_method("APSIdentityUtilities", "deviceIdentitySupported", false,
++		    (IMP)hook_aps_util_dev_id_supported, (IMP *)&orig_aps_util_dev_id_supported);
++		if (!h_dev) h_dev = rw_hook_method("APSIdentityUtilities", "deviceIdentitySupported", true,
++		    (IMP)hook_aps_util_dev_id_supported, (IMP *)&orig_aps_util_dev_id_supported);
++		cnt += h_dev ? 1 : 0;
++
++		bool h_alb = rw_hook_method("APSIdentityUtilities", "albertIdentitySupported", false,
++		    (IMP)hook_aps_util_albert_supported, (IMP *)&orig_aps_util_albert_supported);
++		if (!h_alb) h_alb = rw_hook_method("APSIdentityUtilities", "albertIdentitySupported", true,
++		    (IMP)hook_aps_util_albert_supported, (IMP *)&orig_aps_util_albert_supported);
++		cnt += h_alb ? 1 : 0;
+ 	}
+ 	if (objc_getClass("APSKeychainClientIdentityProvider") != Nil) {
+ 		cnt += rw_hook_method("APSKeychainClientIdentityProvider", "_copyClientIdentityFromKeychain:", false,
+@@ -15992,6 +16025,8 @@ typedef id (*rw_ckp_init_id_type_fn_t)(__attribute__((ns_consumed)) id, SEL, NSS
  		g_needs_kc_compat = true;
  		install_akd_kc_hooks();
  		rw_install_all_objc_hooks();
