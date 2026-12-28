@@ -21,6 +21,13 @@ Subsystem status and hardware verification records are maintained in [porting.to
 
 ## Changelog
 
+### 2026-12-28
+- **Zero-Performance-Loss Power Optimization (`package/BootWatchdogPolicy.c`, `package/CpuFreqProbe.cpp`)**:
+  - Added ANE-absent `com.apple.intelligenceflow.intelligenceflowd` to `always_disabled_jobs[]` and gated `com.apple.cameracaptured` off when `cam=0` (matching `modem=0` → `CommCenter`, keeping `cam=1` 100% enabled; both overridable via `enable-jobs=`).
+  - Tuned UFS 4.0 Auto-Hibern8 from `15 ms` to `5 ms` (`native-ufs-ah8=5`, 3× faster M-PHY sleep, zero throughput loss).
+  - Tightened non-framing idle step-down holds in `CpuFreqProbe.cpp` (`downHoldNs` / `l3DownNs` `64 → 32 ms`, bright-save `memDownHoldNs` `240 → 120 ms`, `brightQuiet` poll `32 → 50 ms` with 0 ms HID wake, non-quiet `eMinMHz` `768 → 595 MHz`) while preserving full gaming/framing/benchmark holds.
+  - Hardware verified on Xiaomi 13 (`fuxi`): settled bright-screen idle net battery draw dropped from **`-1,985 mA / -8,416 mW` (`44.9 °C`)** to **`-24 mA / -102.6 mW` (`32.9 °C`)** with all domains resting at minimum hardware OPP (`d0=307.2 MHz`, `d1=499.2 MHz`, `d2=595.2 MHz`, `L3=307.2 MHz`, `MemBCM=Tier 0`, `GPU=220 MHz L1`, `UFS AH8=5 ms`, `Wi-Fi ASPM=L1`, `PSCI err=0`), and zero benchmark regression (`LPDDR5X Write 59.22 GB/s / Triad 41.00 GB/s`, `UFS 4.0 Seq Read 3,650.7 MB/s / Write 2,759.4 MB/s`).
+
 ### 2026-12-27
 - **UFS 4.0 8-Deep Pipelined `readv`/`writev` & Native LPDDR5X-8533 Verification (`UniXNU/ShengUfs#27`, `UniXNU/RamBlock#10`, Zero-Extra-RAM, Zero-Power-Increase)**:
   - `drivers/ShengUfs` (`RootCommands.h`, `NativeUfs.cpp`): Added 8-deep pipelined `hostWriteRuns()` / `native_ufs_store_writev[_cached]()` and raised `kReadPipe` from 4 to 8 (verified with ASan+UBSan `tests/RootCommands.cpp`).

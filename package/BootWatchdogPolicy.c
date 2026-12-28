@@ -41,7 +41,8 @@ static const char policy_tail[] __attribute__((section("__DATA_CONST,__const")))
 // labels remain overridable via enable-jobs=.
 static const char always_disabled_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
     "com.apple.fairplayd.H2,com.apple.fairplayd.A2,com.apple.lskdd,com.apple.nearbyd,"
-    "com.apple.filesystems.fskitd,com.apple.aonsensed,com.apple.centaurid";
+    "com.apple.filesystems.fskitd,com.apple.aonsensed,com.apple.centaurid,"
+    "com.apple.intelligenceflow.intelligenceflowd";
 
 static const char lite_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
     "com.apple.photoanalysisd,com.apple.mediaanalysisd,com.apple.mediastream.mstreamd,"
@@ -70,7 +71,7 @@ char PE_builtin_boot_args[] =
     "thermal=1 thermal-ms=100 cpufreq-boost=1 cpufreq-boost-max-c=75 gpu-pool=0 "
     "gpu-ifpc=0 gpu-dcvs-boost-ms=100 gpu-dcvs-hid-boost=1 "
     "vsync-fixed=1 kernel_stack_pages=2 acm_fastsim=1 "
-    "wifi-aspm=1 native-ufs-ah8=15 armcpu-psci-idle=2 armcpu-edge=1 edge-pe-spill=1 "
+    "wifi-aspm=1 native-ufs-ah8=5 armcpu-psci-idle=2 armcpu-edge=1 edge-pe-spill=1 "
     "exec-env=iconservicesagent:CI_ENABLE_MPS=0 ci-mps=0 "
     "gpu-owned-coherent=1 disable-watchdogd=1 offline-legacy-cpu-present=1 sheng-video=1 "
     "lite=0 no-lc=1 jetsam-min-mb=256 "
@@ -147,6 +148,8 @@ int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
     if (lite != 1 && lite != 2) lite = 0;
     int modem = 1;
     PE_parse_boot_argn("modem", &modem, sizeof(modem));
+    int cam = 1;
+    PE_parse_boot_argn("cam", &cam, sizeof(cam));
     if (enabled != 1) enabled = 0;
     for (const char *c = enable_jobs; *c; ++c) {
         if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') ||
@@ -180,7 +183,7 @@ int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
     if (vm_dir_error) {
         printf("fuxi vm swap dir (/private/var/vm) mkdir failed: %d\n", vm_dir_error);
     }
-    if (!enabled && !always_disabled_jobs[0] && !jobs[0] && !enable_jobs[0] && !lite && modem != 0) {
+    if (!enabled && !always_disabled_jobs[0] && !jobs[0] && !enable_jobs[0] && !lite && modem != 0 && cam != 0) {
         sheng_watchdog_policy_status = 0;
         printf("fuxi launch policy: 0 (no jobs; vm_dir=%d vm_compressor=%u freeze=%d)\n",
             vm_dir_error,
@@ -220,6 +223,10 @@ int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
     if (lite == 2) {
         const char *icon_agent = "com.apple.iconservices.iconservicesagent";
         if ((error = append_job(&icon_agent))) return error;
+    }
+    if (cam == 0 && !job_in_list(enable_jobs, "com.apple.cameracaptured", 24)) {
+        const char *cc = "com.apple.cameracaptured";
+        if ((error = append_job(&cc))) return error;
     }
     for (const char *c = jobs; *c;) {
         const char *e = c;

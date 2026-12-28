@@ -296,7 +296,7 @@ struct Levels {
 };
 Levels gLevels[3];
 uint32_t gFloorKHz;
-uint32_t gEFloorKHz = 768000;
+uint32_t gEFloorKHz = 595200;
 unsigned gBoostMs, gFrameMs, gFramePct, gFramePctP, gFramePctPrime;
 bool gHidBoost = true;
 bool gD0HidBoost = true;
@@ -1054,8 +1054,8 @@ void governorThread(void *, wait_result_t) {
         }
         const sheng_cpufreq_policy prePolicy = currentPolicy();
         const bool prePanelOff = readPanelOff() != 0;
-        const uint16_t idleSleepMs = (!active && brightQuiet && prePolicy.poll_idle_ms < 32u)
-            ? 32u : prePolicy.poll_idle_ms;
+        const uint16_t idleSleepMs = (!active && brightQuiet && prePolicy.poll_idle_ms < 50u)
+            ? 50u : prePolicy.poll_idle_ms;
         const uint32_t sleepMs = active ? prePolicy.poll_active_ms : idleSleepMs;
         if (!prePanelOff && !active && prePolicy.hid_boost_mode != SHENG_CPUFREQ_HID_NONE && boostAbs) {
             const uint32_t seenWake = __atomic_load_n(&gGovWakeSeq, __ATOMIC_ACQUIRE);
@@ -1397,7 +1397,8 @@ void governorThread(void *, wait_result_t) {
                 cur[d] = want; downNs[d] = 0; setLevel(d, want); ++changes[d];
             } else if (want < cur[d]) {
                 downNs[d] += ns;
-                const uint64_t downHoldNs = (!gThermalLegacy && heavyFraming && d == 2) ? 160000000ull : 64000000ull;
+                const uint64_t downHoldNs = (!gThermalLegacy && heavyFraming && d == 2) ? 160000000ull
+                                          : (heavyFraming ? 64000000ull : 32000000ull);
                 const bool forceDrop = (cur[d] == l.count && !boostAllowed) ||
                                        thermalUrgent ||
                                        (cur[d] > effMax && !(cur[d] == l.count && boostAllowed));
@@ -1447,7 +1448,8 @@ void governorThread(void *, wait_result_t) {
                     l3Cur = wantL3; l3DownNs = 0; setL3Level(l3Cur);
                 } else if (wantL3 < l3Cur) {
                     l3DownNs += ns;
-                    if (policy.l3_mode == SHENG_CPUFREQ_L3_MIN || panelOff || l3Cur > maxL3 || l3DownNs >= 64000000ull) {
+                    const uint64_t l3DownHoldNs = heavyFraming ? 64000000ull : 32000000ull;
+                    if (policy.l3_mode == SHENG_CPUFREQ_L3_MIN || panelOff || l3Cur > maxL3 || l3DownNs >= l3DownHoldNs) {
                         l3Cur = wantL3; l3DownNs = 0; setL3Level(l3Cur);
                     }
                 } else {
@@ -1516,7 +1518,7 @@ void governorThread(void *, wait_result_t) {
             reclaimMemBcmInFlight();
             memTier = gMemBcm.tier;
             const uint64_t memDownHoldNs = (!heavyFraming && !activeGpuLoad && brightSave)
-                ? 240000000ull : 960000000ull;
+                ? 120000000ull : 960000000ull;
             uint32_t wantTier = sheng_cpufreq_mem_tier(
                 panelOff ? 0 : 1, heavyFraming ? 1 : 0, boost ? 1 : 0,
                 (uint32_t)busy[0], (uint32_t)busy[1], (uint32_t)busy[2], sumBusyPm);
@@ -1719,7 +1721,7 @@ extern "C" int sheng_cpufreq_bright_save_control(int set, int value) {
 }
 
 extern "C" void sheng_cpufreq_probe(void) {
-    unsigned mode = 0, capMHz = 0, minMHz = 0, eMinMHz = 768, boostMs = 1000, frameMs = 300, framePct = 60, primeFramePct = 100, hidBoost = 1;
+    unsigned mode = 0, capMHz = 0, minMHz = 0, eMinMHz = 595, boostMs = 1000, frameMs = 300, framePct = 60, primeFramePct = 100, hidBoost = 1;
     unsigned boostEn = 0, boostMaxC = 95, boostResumeC = 0, memBcmEn = 1, thermalLegacy = 0, eShedEn = 1, goldShedEn = 1, d2ShedTurbo = 0;
     PE_parse_boot_argn("cpufreq", &mode, sizeof(mode));
     PE_parse_boot_argn("cpufreq-cap", &capMHz, sizeof(capMHz));
