@@ -1231,13 +1231,651 @@ static void fuxiAttachPerfEntryToGeneralVC(UIViewController *vc, BOOL resetOffse
     [sv bringSubviewToFront:card];
 }
 
+static void fuxiAttachPerfEntryToGeneralVC(UIViewController *vc, BOOL resetOffsetIfNew);
+
+/* ---- 3d. Xiaomi Official Battery Health UI (设置 -> 电池 -> 电池健康与充电) ---- */
+/* Matches Xiaomi 13 HyperOS 3 (OS3.0.309.0 com.miui.securitycenter.apk) battery health logic:
+ *   - SOH % = round(FullChargeCapacity * 100 / DesignCapacity) clamped 1..100 (fallback MaximumCapacityPercent)
+ *   - Health tiers: >=90 极佳, >=80 良好, >=60 一般, <60 较差
+ *   - Temp tiers: <10 偏低, 10..38 正常, 38..43 偏高, >=43 过热
+ *   - Today's charge count: persisted per local YYYY-MM-DD, incremented on IsCharging 0->1
+ * Exact display order (top to bottom):
+ *   1. 电池健康度  2. 电池温度  3. 今日充电次数  4. 出厂设计容量  5. 实际电池容量 */
+typedef struct {
+    int healthPct;
+    double tempC;
+    int todayCharges;
+    int designMah;
+    int fullMah;
+    int cycleCount;
+    BOOL isCharging;
+    BOOL valid;
+} FuxiBatteryHealthSnapshot;
+
+static NSString *fuxiTodayDateString(void) {
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    df.dateFormat = @"yyyy-MM-dd";
+    return [df stringFromDate:[NSDate date]] ?: @"1970-01-01";
+}
+
+static NSString *fuxiLoadStringPref(NSString *key) {
+    CFPropertyListRef val = CFPreferencesCopyAppValue((__bridge CFStringRef)key,
+                                                      (__bridge CFStringRef)kFuxiWakeDomain);
+    if (!val) return nil;
+    NSString *res = nil;
+    if (CFGetTypeID(val) == CFStringGetTypeID()) {
+        res = [(__bridge NSString *)val copy];
+    }
+    CFRelease(val);
+    return res;
+}
+
+static void fuxiSaveStringPref(NSString *key, NSString *val) {
+    CFPreferencesSetAppValue((__bridge CFStringRef)key,
+                             (__bridge CFStringRef)val,
+                             (__bridge CFStringRef)kFuxiWakeDomain);
+    CFPreferencesAppSynchronize((__bridge CFStringRef)kFuxiWakeDomain);
+}
+
+static int fuxiUpdateAndGetTodayChargeCount(BOOL isCharging, BOOL allowIncrement) {
+    NSString *today = fuxiTodayDateString();
+    NSString *savedDate = fuxiLoadStringPref(@"ChargeCountDate");
+    int count = fuxiLoadIntPref(@"ChargeCountToday", 0);
+    if (!savedDate || ![savedDate isEqualToString:today]) {
+        count = isCharging ? 1 : 0;
+        if (allowIncrement) {
+            fuxiSaveStringPref(@"ChargeCountDate", today);
+            fuxiSaveIntPref(@"ChargeCountToday", count);
+        }
+        return count;
+    }
+    if (isCharging && count <= 0) {
+        count = 1;
+        if (allowIncrement) {
+            fuxiSaveIntPref(@"ChargeCountToday", count);
+        }
+    }
+    return count;
+}
+
+static FuxiBatteryHealthSnapshot fuxiReadSmartBatteryInfo(BOOL allowUpdateCount) {
+    FuxiBatteryHealthSnapshot out;
+    memset(&out, 0, sizeof(out));
+
+    static CFMutableDictionaryRef (*fnMatching)(const char *);
+    static uint32_t (*fnGetService)(uint32_t, CFDictionaryRef);
+    static int (*fnCreateProps)(uint32_t, CFMutableDictionaryRef *, CFAllocatorRef, uint32_t);
+    static int (*fnRelease)(uint32_t);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        fnMatching = (CFMutableDictionaryRef (*)(const char *))dlsym(RTLD_DEFAULT, "IOServiceMatching");
+        fnGetService = (uint32_t (*)(uint32_t, CFDictionaryRef))dlsym(RTLD_DEFAULT, "IOServiceGetMatchingService");
+        fnCreateProps = (int (*)(uint32_t, CFMutableDictionaryRef *, CFAllocatorRef, uint32_t))dlsym(RTLD_DEFAULT, "IORegistryEntryCreateCFProperties");
+        fnRelease = (int (*)(uint32_t))dlsym(RTLD_DEFAULT, "IOObjectRelease");
+    });
+
+    if (fnMatching && fnGetService && fnCreateProps && fnRelease) {
+        uint32_t svc = fnGetService(0, fnMatching("AppleSmartBattery"));
+        if (!svc) svc = fnGetService(0, fnMatching("IOPMPowerSource"));
+        if (svc) {
+            CFMutableDictionaryRef propsRef = NULL;
+            if (fnCreateProps(svc, &propsRef, kCFAllocatorDefault, 0) == 0 && propsRef) {
+                NSDictionary *props = (__bridge NSDictionary *)propsRef;
+                NSDictionary *bdata = [props[@"BatteryData"] isKindOfClass:[NSDictionary class]] ? props[@"BatteryData"] : nil;
+
+                NSNumber *designNum = props[@"DesignCapacity"] ?: bdata[@"DesignCapacity"];
+                NSNumber *fullNum = bdata[@"FullChargeCapacity"] ?: props[@"AppleRawMaxCapacity"] ?: props[@"NominalChargeCapacity"];
+                NSNumber *pctNum = props[@"MaximumCapacityPercent"] ?: bdata[@"MaximumCapacityPercent"];
+                NSNumber *tempNum = props[@"Temperature"] ?: props[@"VirtualTemperature"];
+                NSNumber *cycNum = props[@"CycleCount"] ?: bdata[@"CycleCount"];
+                NSNumber *chgNum = props[@"IsCharging"];
+
+                out.designMah = designNum ? [designNum intValue] : 0;
+                out.fullMah = fullNum ? [fullNum intValue] : 0;
+                out.tempC = tempNum ? ([tempNum doubleValue] / 100.0) : 0.0;
+                out.cycleCount = cycNum ? [cycNum intValue] : 0;
+                out.isCharging = chgNum ? ([chgNum intValue] != 0) : NO;
+
+                if (out.designMah > 0 && out.fullMah > 0) {
+                    int calc = (int)llround((double)out.fullMah * 100.0 / (double)out.designMah);
+                    if (calc < 1) calc = 1;
+                    if (calc > 100) calc = 100;
+                    out.healthPct = calc;
+                } else if (pctNum && [pctNum intValue] > 0) {
+                    int p = [pctNum intValue];
+                    out.healthPct = (p > 100) ? 100 : p;
+                }
+                out.valid = (out.designMah > 0 || out.fullMah > 0 || out.healthPct > 0);
+                CFRelease(propsRef);
+            }
+            fnRelease(svc);
+        }
+    }
+    out.todayCharges = fuxiUpdateAndGetTodayChargeCount(out.isCharging, allowUpdateCount);
+    return out;
+}
+
+static void fuxiStartSpringBoardChargeMonitor(void) {
+    static BOOL gLastCharging = NO;
+    static BOOL gHaveInitial = NO;
+    static dispatch_source_t gTimer = nil;
+
+    FuxiBatteryHealthSnapshot initSnap = fuxiReadSmartBatteryInfo(YES);
+    gLastCharging = initSnap.isCharging;
+    gHaveInitial = YES;
+
+    dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+    gTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+    dispatch_source_set_timer(gTimer,
+                              dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC),
+                              10 * NSEC_PER_SEC,
+                              2 * NSEC_PER_SEC);
+    dispatch_source_set_event_handler(gTimer, ^{
+        @autoreleasepool {
+            FuxiBatteryHealthSnapshot snap = fuxiReadSmartBatteryInfo(YES);
+            NSString *today = fuxiTodayDateString();
+            NSString *savedDate = fuxiLoadStringPref(@"ChargeCountDate");
+            if (!savedDate || ![savedDate isEqualToString:today]) {
+                int c = snap.isCharging ? 1 : 0;
+                fuxiSaveStringPref(@"ChargeCountDate", today);
+                fuxiSaveIntPref(@"ChargeCountToday", c);
+            } else if (gHaveInitial && !gLastCharging && snap.isCharging) {
+                int c = fuxiLoadIntPref(@"ChargeCountToday", 0) + 1;
+                fuxiSaveIntPref(@"ChargeCountToday", c);
+            }
+            gLastCharging = snap.isCharging;
+            gHaveInitial = YES;
+        }
+    });
+    dispatch_resume(gTimer);
+}
+
+static NSString *fuxiBatteryHealthTierLabel(int pct, UIColor * __autoreleasing *colorOut) {
+    BOOL zh = fuxiIsZhLocale();
+    if (pct >= 90) {
+        if (colorOut) *colorOut = [UIColor colorWithRed:0.133 green:0.773 blue:0.369 alpha:1.0];
+        return zh ? @"极佳" : @"Excellent";
+    }
+    if (pct >= 80) {
+        if (colorOut) *colorOut = [UIColor colorWithRed:0.204 green:0.780 blue:0.349 alpha:1.0];
+        return zh ? @"良好" : @"Good";
+    }
+    if (pct >= 60) {
+        if (colorOut) *colorOut = [UIColor systemOrangeColor];
+        return zh ? @"一般" : @"Fair";
+    }
+    if (colorOut) *colorOut = [UIColor systemRedColor];
+    return zh ? @"较差" : @"Poor";
+}
+
+static NSString *fuxiBatteryTempTierLabel(double tempC, UIColor * __autoreleasing *colorOut) {
+    BOOL zh = fuxiIsZhLocale();
+    if (tempC < 10.0) {
+        if (colorOut) *colorOut = [UIColor systemBlueColor];
+        return zh ? @"偏低" : @"Low";
+    }
+    if (tempC < 38.0) {
+        if (colorOut) *colorOut = [UIColor colorWithRed:0.133 green:0.773 blue:0.369 alpha:1.0];
+        return zh ? @"正常" : @"Normal";
+    }
+    if (tempC < 43.0) {
+        if (colorOut) *colorOut = [UIColor systemOrangeColor];
+        return zh ? @"偏高" : @"Warm";
+    }
+    if (colorOut) *colorOut = [UIColor systemRedColor];
+    return zh ? @"过热" : @"Hot";
+}
+
+/* Native 5-row grouped card in exact order:
+ * 1. 电池健康度  2. 电池温度  3. 今日充电次数  4. 出厂设计容量  5. 实际电池容量 */
+static const NSInteger kFuxiBattHealthCardTag = 92442021;
+static const NSInteger kFuxiBattEntryTag = 92442022;
+static const NSInteger kFuxiBattCVTag = 92442023;
+static const CGFloat kFuxiBattCardHeight = 274.0;
+static const CGFloat kFuxiBattEntryHeight = 56.0;
+static const CGFloat kFuxiBattEntrySlotHeight = 76.0;
+
+@interface FuxiBatteryHealthCard : UIView
+@property (nonatomic, strong) UILabel *healthValLabel;
+@property (nonatomic, strong) UILabel *tempValLabel;
+@property (nonatomic, strong) UILabel *chargesValLabel;
+@property (nonatomic, strong) UILabel *designValLabel;
+@property (nonatomic, strong) UILabel *actualValLabel;
+@property (nonatomic, strong) NSTimer *refreshTimer;
+- (void)refreshData;
+@end
+
+@implementation FuxiBatteryHealthCard
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.tag = kFuxiBattHealthCardTag;
+        self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+        self.layer.cornerRadius = 22.0;
+        self.layer.masksToBounds = YES;
+
+        BOOL zh = fuxiIsZhLocale();
+        NSArray<NSString *> *titles = zh
+            ? @[@"电池健康度", @"电池温度", @"今日充电次数", @"出厂设计容量", @"实际电池容量"]
+            : @[@"Battery Health", @"Battery Temperature", @"Charges Today", @"Design Capacity", @"Actual Capacity"];
+
+        UIStackView *stack = [[UIStackView alloc] init];
+        stack.translatesAutoresizingMaskIntoConstraints = NO;
+        stack.axis = UILayoutConstraintAxisVertical;
+        stack.spacing = 0.0;
+        [self addSubview:stack];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [stack.topAnchor constraintEqualToAnchor:self.topAnchor constant:2.0],
+            [stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+            [stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+            [stack.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-2.0],
+        ]];
+
+        NSMutableArray<UILabel *> *vals = [NSMutableArray arrayWithCapacity:5];
+        for (NSInteger i = 0; i < 5; ++i) {
+            UIView *row = [[UIView alloc] init];
+            row.translatesAutoresizingMaskIntoConstraints = NO;
+            [row.heightAnchor constraintEqualToConstant:54.0].active = YES;
+
+            UILabel *tLab = [[UILabel alloc] init];
+            tLab.translatesAutoresizingMaskIntoConstraints = NO;
+            tLab.text = titles[i];
+            tLab.font = [UIFont systemFontOfSize:16.5 weight:UIFontWeightRegular];
+            tLab.textColor = [UIColor labelColor];
+            [row addSubview:tLab];
+
+            UILabel *vLab = [[UILabel alloc] init];
+            vLab.translatesAutoresizingMaskIntoConstraints = NO;
+            vLab.font = [UIFont systemFontOfSize:16.5 weight:UIFontWeightMedium];
+            vLab.textColor = [UIColor secondaryLabelColor];
+            vLab.textAlignment = NSTextAlignmentRight;
+            [row addSubview:vLab];
+
+            [NSLayoutConstraint activateConstraints:@[
+                [tLab.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16.0],
+                [tLab.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+                [vLab.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16.0],
+                [vLab.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+                [vLab.leadingAnchor constraintGreaterThanOrEqualToAnchor:tLab.trailingAnchor constant:12.0],
+            ]];
+
+            if (i < 4) {
+                UIView *sep = [[UIView alloc] init];
+                sep.translatesAutoresizingMaskIntoConstraints = NO;
+                sep.backgroundColor = [UIColor separatorColor];
+                [row addSubview:sep];
+                [NSLayoutConstraint activateConstraints:@[
+                    [sep.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16.0],
+                    [sep.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
+                    [sep.bottomAnchor constraintEqualToAnchor:row.bottomAnchor],
+                    [sep.heightAnchor constraintEqualToConstant:0.5],
+                ]];
+            }
+            [stack addArrangedSubview:row];
+            [vals addObject:vLab];
+        }
+
+        _healthValLabel = vals[0];
+        _tempValLabel = vals[1];
+        _chargesValLabel = vals[2];
+        _designValLabel = vals[3];
+        _actualValLabel = vals[4];
+
+        [self refreshData];
+    }
+    return self;
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    [_refreshTimer invalidate];
+    _refreshTimer = nil;
+    if (self.window) {
+        [self refreshData];
+        __weak typeof(self) weakSelf = self;
+        _refreshTimer = [NSTimer scheduledTimerWithTimeInterval:3.0 repeats:YES block:^(__unused NSTimer *t) {
+            [weakSelf refreshData];
+        }];
+    }
+}
+
+- (void)dealloc {
+    [_refreshTimer invalidate];
+}
+
+- (void)refreshData {
+    BOOL zh = fuxiIsZhLocale();
+    FuxiBatteryHealthSnapshot s = fuxiReadSmartBatteryInfo(NO);
+
+    UIColor *hColor = [UIColor secondaryLabelColor];
+    if (s.healthPct > 0) {
+        NSString *tier = fuxiBatteryHealthTierLabel(s.healthPct, &hColor);
+        _healthValLabel.text = [NSString stringWithFormat:@"%d%% · %@", s.healthPct, tier];
+        _healthValLabel.textColor = hColor;
+    } else {
+        _healthValLabel.text = @"--";
+        _healthValLabel.textColor = [UIColor secondaryLabelColor];
+    }
+
+    UIColor *tColor = [UIColor secondaryLabelColor];
+    if (s.tempC > 0.1) {
+        NSString *tTier = fuxiBatteryTempTierLabel(s.tempC, &tColor);
+        _tempValLabel.text = [NSString stringWithFormat:@"%.1f °C · %@", s.tempC, tTier];
+        _tempValLabel.textColor = tColor;
+    } else {
+        _tempValLabel.text = @"--";
+        _tempValLabel.textColor = [UIColor secondaryLabelColor];
+    }
+
+    _chargesValLabel.text = zh
+        ? [NSString stringWithFormat:@"%d 次", s.todayCharges]
+        : [NSString stringWithFormat:@"%d", s.todayCharges];
+    _chargesValLabel.textColor = [UIColor labelColor];
+
+    _designValLabel.text = (s.designMah > 0)
+        ? [NSString stringWithFormat:@"%d mAh", s.designMah] : @"--";
+    _designValLabel.textColor = [UIColor secondaryLabelColor];
+
+    _actualValLabel.text = (s.fullMah > 0)
+        ? [NSString stringWithFormat:@"%d mAh", s.fullMah] : @"--";
+    _actualValLabel.textColor = [UIColor labelColor];
+}
+
+@end
+
+@interface FuxiBatteryHealthViewController : UIViewController
+@property (nonatomic, weak) id parentController;
+@property (nonatomic, weak) id rootController;
+@property (nonatomic, strong) id specifier;
+@property (nonatomic, strong) FuxiBatteryHealthCard *card;
+@property (nonatomic, strong) UILabel *footerLabel;
+@end
+
+@implementation FuxiBatteryHealthViewController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    BOOL zh = fuxiIsZhLocale();
+    self.title = zh ? @"电池健康与充电" : @"Battery Health & Charging";
+    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+
+    UIScrollView *scroll = [[UIScrollView alloc] init];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.alwaysBounceVertical = YES;
+    [self.view addSubview:scroll];
+
+    UIView *content = [[UIView alloc] init];
+    content.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:content];
+
+    _card = [[FuxiBatteryHealthCard alloc] init];
+    _card.translatesAutoresizingMaskIntoConstraints = NO;
+    [content addSubview:_card];
+
+    _footerLabel = [[UILabel alloc] init];
+    _footerLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    _footerLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular];
+    _footerLabel.textColor = [UIColor secondaryLabelColor];
+    _footerLabel.numberOfLines = 0;
+    _footerLabel.text = zh
+        ? @"数据基于小米官方电池健康算法与电池管理芯片（BMS）实时读数计算，每 3 秒自动刷新。"
+        : @"Computed from Xiaomi official battery health logic and live BMS readings, auto-refreshing every 3s.";
+    [content addSubview:_footerLabel];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [content.topAnchor constraintEqualToAnchor:scroll.topAnchor],
+        [content.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor],
+        [content.trailingAnchor constraintEqualToAnchor:scroll.trailingAnchor],
+        [content.bottomAnchor constraintEqualToAnchor:scroll.bottomAnchor],
+        [content.widthAnchor constraintEqualToAnchor:scroll.widthAnchor],
+
+        [_card.topAnchor constraintEqualToAnchor:content.topAnchor constant:20.0],
+        [_card.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:16.0],
+        [_card.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-16.0],
+
+        [_footerLabel.topAnchor constraintEqualToAnchor:_card.bottomAnchor constant:12.0],
+        [_footerLabel.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:24.0],
+        [_footerLabel.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-24.0],
+        [_footerLabel.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-28.0],
+    ]];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [_card refreshData];
+}
+
+- (id)readPreferenceValue:(id)spec { (void)spec; return nil; }
+- (void)setPreferenceValue:(id)val specifier:(id)spec { (void)val; (void)spec; }
+
+@end
+
+@interface FuxiBatteryHealthEntryCard : UIControl
+@property (nonatomic, weak) UIViewController *hostVC;
+@property (nonatomic, strong) UIImageView *iconView;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UILabel *valueLabel;
+@property (nonatomic, strong) UIImageView *chevronView;
+- (void)refreshSummary;
+@end
+
+@implementation FuxiBatteryHealthEntryCard
+
+- (instancetype)initWithHostVC:(UIViewController *)vc {
+    self = [super initWithFrame:CGRectZero];
+    if (self) {
+        _hostVC = vc;
+        self.tag = kFuxiBattEntryTag;
+        self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+        self.layer.cornerRadius = 22.0;
+        self.layer.masksToBounds = YES;
+
+        UIImageSymbolConfiguration *iconCfg = [UIImageSymbolConfiguration configurationWithPointSize:15.0 weight:UIImageSymbolWeightSemibold];
+        UIImage *sym = [UIImage systemImageNamed:@"battery.100percent" withConfiguration:iconCfg]
+                    ?: [UIImage systemImageNamed:@"heart.fill" withConfiguration:iconCfg];
+        _iconView = [[UIImageView alloc] initWithImage:sym];
+        _iconView.translatesAutoresizingMaskIntoConstraints = NO;
+        _iconView.backgroundColor = [UIColor colorWithRed:0.204 green:0.780 blue:0.349 alpha:1.0];
+        _iconView.tintColor = [UIColor whiteColor];
+        _iconView.contentMode = UIViewContentModeCenter;
+        _iconView.layer.cornerRadius = 7.0;
+        _iconView.layer.masksToBounds = YES;
+        _iconView.userInteractionEnabled = NO;
+        [self addSubview:_iconView];
+
+        _titleLabel = [[UILabel alloc] init];
+        _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        _titleLabel.text = fuxiIsZhLocale() ? @"电池健康与充电" : @"Battery Health & Charging";
+        _titleLabel.font = [UIFont systemFontOfSize:17.0 weight:UIFontWeightRegular];
+        _titleLabel.textColor = [UIColor labelColor];
+        _titleLabel.userInteractionEnabled = NO;
+        [self addSubview:_titleLabel];
+
+        _valueLabel = [[UILabel alloc] init];
+        _valueLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        _valueLabel.font = [UIFont systemFontOfSize:17.0 weight:UIFontWeightRegular];
+        _valueLabel.textColor = [UIColor secondaryLabelColor];
+        _valueLabel.textAlignment = NSTextAlignmentRight;
+        _valueLabel.userInteractionEnabled = NO;
+        [self addSubview:_valueLabel];
+
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:13.0 weight:UIImageSymbolWeightSemibold];
+        _chevronView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right" withConfiguration:cfg]];
+        _chevronView.translatesAutoresizingMaskIntoConstraints = NO;
+        _chevronView.tintColor = [UIColor tertiaryLabelColor];
+        _chevronView.contentMode = UIViewContentModeScaleAspectFit;
+        _chevronView.userInteractionEnabled = NO;
+        [self addSubview:_chevronView];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [_iconView.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:14.0],
+            [_iconView.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [_iconView.widthAnchor constraintEqualToConstant:28.0],
+            [_iconView.heightAnchor constraintEqualToConstant:28.0],
+
+            [_titleLabel.leadingAnchor constraintEqualToAnchor:_iconView.trailingAnchor constant:12.0],
+            [_titleLabel.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+
+            [_chevronView.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-16.0],
+            [_chevronView.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [_chevronView.widthAnchor constraintEqualToConstant:10.0],
+
+            [_valueLabel.trailingAnchor constraintEqualToAnchor:_chevronView.leadingAnchor constant:-8.0],
+            [_valueLabel.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [_valueLabel.leadingAnchor constraintGreaterThanOrEqualToAnchor:_titleLabel.trailingAnchor constant:8.0],
+        ]];
+
+        [self addTarget:self action:@selector(onTapped) forControlEvents:UIControlEventTouchUpInside];
+        [self refreshSummary];
+    }
+    return self;
+}
+
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    self.alpha = highlighted ? 0.65 : 1.0;
+}
+
+- (void)refreshSummary {
+    FuxiBatteryHealthSnapshot s = fuxiReadSmartBatteryInfo(NO);
+    _valueLabel.text = (s.healthPct > 0) ? [NSString stringWithFormat:@"%d%%", s.healthPct] : @"";
+}
+
+- (void)onTapped {
+    UIViewController *vc = _hostVC;
+    if (!vc) return;
+    FuxiBatteryHealthViewController *bhVC = [[FuxiBatteryHealthViewController alloc] init];
+    if (vc.navigationController) {
+        [vc.navigationController pushViewController:bhVC animated:YES];
+    } else {
+        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:bhVC];
+        [vc presentViewController:nav animated:YES completion:nil];
+    }
+}
+
+@end
+
+static BOOL fuxiIsBatteryMainVC(UIViewController *vc) {
+    if (!vc || [vc isKindOfClass:[UINavigationController class]] ||
+        [vc isKindOfClass:[UITabBarController class]] ||
+        [vc isKindOfClass:[FuxiPerfSettingsViewController class]] ||
+        [vc isKindOfClass:[FuxiBatteryHealthViewController class]]) {
+        return NO;
+    }
+    NSString *navTitle = vc.navigationItem.title ?: @"";
+    NSString *vcTitle = vc.title ?: @"";
+    NSString *clsName = NSStringFromClass([vc class]) ?: @"";
+    BOOL titleIsBatt = [navTitle isEqualToString:@"电池"] || [navTitle isEqualToString:@"Battery"] ||
+                       [vcTitle isEqualToString:@"电池"] || [vcTitle isEqualToString:@"Battery"];
+    BOOL clsIsBatt = ([clsName rangeOfString:@"BatterySettings" options:NSCaseInsensitiveSearch].location != NSNotFound) ||
+                     ([clsName rangeOfString:@"BatteryUIController" options:NSCaseInsensitiveSearch].location != NSNotFound);
+    if (!titleIsBatt && !clsIsBatt) return NO;
+    if (vc.navigationController && vc.navigationController.viewControllers.count < 2 && !clsIsBatt) {
+        return NO;
+    }
+    return YES;
+}
+
+static BOOL fuxiIsBatteryHealthDetailVC(UIViewController *vc) {
+    if (!vc || [vc isKindOfClass:[UINavigationController class]] ||
+        [vc isKindOfClass:[FuxiBatteryHealthViewController class]]) {
+        return NO;
+    }
+    NSString *navTitle = vc.navigationItem.title ?: @"";
+    NSString *vcTitle = vc.title ?: @"";
+    NSString *clsName = NSStringFromClass([vc class]) ?: @"";
+    return [navTitle rangeOfString:@"电池健康"].location != NSNotFound ||
+           [vcTitle rangeOfString:@"电池健康"].location != NSNotFound ||
+           [navTitle rangeOfString:@"Battery Health" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+           [vcTitle rangeOfString:@"Battery Health" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+           [clsName rangeOfString:@"BatteryHealth" options:NSCaseInsensitiveSearch].location != NSNotFound;
+}
+
+static void fuxiAttachBatteryHealthUI(UIViewController *vc) {
+    if (fuxiIsBatteryHealthDetailVC(vc)) {
+        UIScrollView *sv = fuxiFindMainScrollView(vc.view, 0);
+        if (!sv) return;
+        CGFloat w = sv.bounds.size.width;
+        if (w < 200.0) return;
+
+        FuxiBatteryHealthCard *card = (FuxiBatteryHealthCard *)[sv viewWithTag:kFuxiBattHealthCardTag];
+        BOOL isNew = NO;
+        if (!card || ![card isKindOfClass:[FuxiBatteryHealthCard class]]) {
+            card = [[FuxiBatteryHealthCard alloc] init];
+            [sv addSubview:card];
+            isNew = YES;
+        } else {
+            [card refreshData];
+        }
+        CGFloat topInset = kFuxiBattCardHeight + 24.0;
+        UIEdgeInsets inset = sv.contentInset;
+        if (inset.top < topInset - 1.0) {
+            inset.top = topInset;
+            sv.contentInset = inset;
+            if (isNew) {
+                [sv setContentOffset:CGPointMake(sv.contentOffset.x, -sv.adjustedContentInset.top) animated:NO];
+            }
+        }
+        card.frame = CGRectMake(16.0, -(kFuxiBattCardHeight + 12.0), w - 32.0, kFuxiBattCardHeight);
+        [sv bringSubviewToFront:card];
+        return;
+    }
+
+    if (fuxiIsBatteryMainVC(vc)) {
+        UIScrollView *sv = fuxiFindMainScrollView(vc.view, 0);
+        if (!sv) return;
+        CGFloat w = sv.bounds.size.width;
+        if (w < 200.0) return;
+
+        FuxiBatteryHealthEntryCard *entry = (FuxiBatteryHealthEntryCard *)[sv viewWithTag:kFuxiBattEntryTag];
+        BOOL isNew = NO;
+        if (!entry || ![entry isKindOfClass:[FuxiBatteryHealthEntryCard class]]) {
+            entry = [[FuxiBatteryHealthEntryCard alloc] initWithHostVC:vc];
+            [sv addSubview:entry];
+            isNew = YES;
+        } else {
+            entry.hostVC = vc;
+            [entry refreshSummary];
+        }
+
+        if ([sv isKindOfClass:[UICollectionView class]]) {
+            UICollectionView *cv = (UICollectionView *)sv;
+            BOOL tagChanged = (cv.tag != kFuxiBattCVTag);
+            cv.tag = kFuxiBattCVTag;
+            if (tagChanged || isNew) {
+                [cv.collectionViewLayout invalidateLayout];
+            }
+            CGFloat sec0MaxY = fuxiGeneralAnchorSectionMaxY(cv, 0);
+            if (sec0MaxY > 10.0) {
+                entry.frame = CGRectMake(16.0, sec0MaxY + 12.0, w - 32.0, kFuxiBattEntryHeight);
+                [sv bringSubviewToFront:entry];
+                return;
+            }
+        }
+        UIEdgeInsets inset = sv.contentInset;
+        if (inset.top < kFuxiBattEntrySlotHeight - 1.0) {
+            inset.top = kFuxiBattEntrySlotHeight;
+            sv.contentInset = inset;
+        }
+        entry.frame = CGRectMake(16.0, -(kFuxiBattEntryHeight + 12.0), w - 32.0, kFuxiBattEntryHeight);
+        [sv bringSubviewToFront:entry];
+    }
+}
+
 static CGSize (*gOrigCVLContentSize)(id, SEL);
 static CGSize fuxiCVLContentSize(id self, SEL cmd) {
     CGSize sz = gOrigCVLContentSize ? gOrigCVLContentSize(self, cmd) : CGSizeZero;
     UICollectionView *cv = [self respondsToSelector:@selector(collectionView)]
         ? ((UICollectionView *(*)(id, SEL))objc_msgSend)(self, @selector(collectionView)) : nil;
-    if (cv && cv.tag == kFuxiGeneralCVTag && [cv numberOfSections] >= 2) {
-        sz.height += kFuxiPerfSlotHeight;
+    if (cv && (cv.tag == kFuxiGeneralCVTag || cv.tag == kFuxiBattCVTag) && [cv numberOfSections] >= 2) {
+        sz.height += (cv.tag == kFuxiGeneralCVTag) ? kFuxiPerfSlotHeight : kFuxiBattEntrySlotHeight;
     }
     return sz;
 }
@@ -1246,13 +1884,17 @@ static NSArray *(*gOrigCVLElementsInRect)(id, SEL, CGRect);
 static NSArray *fuxiCVLElementsInRect(id self, SEL cmd, CGRect rect) {
     UICollectionView *cv = [self respondsToSelector:@selector(collectionView)]
         ? ((UICollectionView *(*)(id, SEL))objc_msgSend)(self, @selector(collectionView)) : nil;
-    if (!cv || cv.tag != kFuxiGeneralCVTag || [cv numberOfSections] < 2) {
+    if (!cv || (cv.tag != kFuxiGeneralCVTag && cv.tag != kFuxiBattCVTag) || [cv numberOfSections] < 2) {
         return gOrigCVLElementsInRect ? gOrigCVLElementsInRect(self, cmd, rect) : nil;
     }
-    const NSInteger anchorSec = fuxiGeneralAnchorSection(cv);
-    /* Expand query rect upward by kFuxiPerfSlotHeight so shifted-down cells remain included */
-    CGRect query = CGRectMake(rect.origin.x, rect.origin.y - kFuxiPerfSlotHeight,
-                              rect.size.width, rect.size.height + kFuxiPerfSlotHeight);
+    const BOOL isGeneral = (cv.tag == kFuxiGeneralCVTag);
+    const NSInteger anchorSec = isGeneral ? fuxiGeneralAnchorSection(cv) : 0;
+    const CGFloat slotH = isGeneral ? kFuxiPerfSlotHeight : kFuxiBattEntrySlotHeight;
+    const NSInteger cardTag = isGeneral ? kFuxiPerfEntryTag : kFuxiBattEntryTag;
+    const CGFloat cardH = isGeneral ? kFuxiPerfEntryHeight : kFuxiBattEntryHeight;
+
+    CGRect query = CGRectMake(rect.origin.x, rect.origin.y - slotH,
+                              rect.size.width, rect.size.height + slotH);
     NSArray *orig = gOrigCVLElementsInRect ? gOrigCVLElementsInRect(self, cmd, query) : nil;
     if (!orig) return nil;
     NSMutableArray *shifted = [NSMutableArray arrayWithCapacity:orig.count];
@@ -1265,15 +1907,15 @@ static NSArray *fuxiCVLElementsInRect(id self, SEL cmd, CGRect rect) {
         }
         if (copy.indexPath.section > anchorSec) {
             CGRect f = copy.frame;
-            f.origin.y += kFuxiPerfSlotHeight;
+            f.origin.y += slotH;
             copy.frame = f;
         }
         [shifted addObject:copy];
     }
     if (anchorMaxY > 10.0) {
-        UIView *card = [cv viewWithTag:kFuxiPerfEntryTag];
+        UIView *card = [cv viewWithTag:cardTag];
         if (card) {
-            card.frame = CGRectMake(16.0, anchorMaxY + 12.0, cv.bounds.size.width - 32.0, kFuxiPerfEntryHeight);
+            card.frame = CGRectMake(16.0, anchorMaxY + 12.0, cv.bounds.size.width - 32.0, cardH);
             [cv bringSubviewToFront:card];
         }
     }
@@ -1286,12 +1928,17 @@ static UICollectionViewLayoutAttributes *fuxiCVLItemAt(id self, SEL cmd, NSIndex
     if (!a) return nil;
     UICollectionView *cv = [self respondsToSelector:@selector(collectionView)]
         ? ((UICollectionView *(*)(id, SEL))objc_msgSend)(self, @selector(collectionView)) : nil;
-    if (cv && cv.tag == kFuxiGeneralCVTag && [cv numberOfSections] >= 2 && ip.section > fuxiGeneralAnchorSection(cv)) {
-        UICollectionViewLayoutAttributes *copy = [a copy];
-        CGRect f = copy.frame;
-        f.origin.y += kFuxiPerfSlotHeight;
-        copy.frame = f;
-        return copy;
+    if (cv && (cv.tag == kFuxiGeneralCVTag || cv.tag == kFuxiBattCVTag) && [cv numberOfSections] >= 2) {
+        const BOOL isGeneral = (cv.tag == kFuxiGeneralCVTag);
+        const NSInteger anchorSec = isGeneral ? fuxiGeneralAnchorSection(cv) : 0;
+        const CGFloat slotH = isGeneral ? kFuxiPerfSlotHeight : kFuxiBattEntrySlotHeight;
+        if (ip.section > anchorSec) {
+            UICollectionViewLayoutAttributes *copy = [a copy];
+            CGRect f = copy.frame;
+            f.origin.y += slotH;
+            copy.frame = f;
+            return copy;
+        }
     }
     return a;
 }
@@ -1302,10 +1949,12 @@ static void fuxiUIVCViewDidAppear(id self, SEL cmd, BOOL animated) {
     if ([self isKindOfClass:[UIViewController class]]) {
         UIViewController *vc = (UIViewController *)self;
         fuxiAttachPerfEntryToGeneralVC(vc, YES);
-        if (fuxiIsGeneralViewController(vc)) {
+        fuxiAttachBatteryHealthUI(vc);
+        if (fuxiIsGeneralViewController(vc) || fuxiIsBatteryMainVC(vc) || fuxiIsBatteryHealthDetailVC(vc)) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120 * NSEC_PER_MSEC)),
                            dispatch_get_main_queue(), ^{
                 fuxiAttachPerfEntryToGeneralVC(vc, YES);
+                fuxiAttachBatteryHealthUI(vc);
             });
         }
     }
@@ -1315,7 +1964,9 @@ static void (*gOrigUIVCViewDidLayout)(id, SEL);
 static void fuxiUIVCViewDidLayout(id self, SEL cmd) {
     if (gOrigUIVCViewDidLayout) gOrigUIVCViewDidLayout(self, cmd);
     if ([self isKindOfClass:[UIViewController class]]) {
-        fuxiAttachPerfEntryToGeneralVC((UIViewController *)self, NO);
+        UIViewController *vc = (UIViewController *)self;
+        fuxiAttachPerfEntryToGeneralVC(vc, NO);
+        fuxiAttachBatteryHealthUI(vc);
     }
 }
 
@@ -2287,6 +2938,7 @@ static void fuxi_display_wake_init(void) {
         fuxiWriteKernelInt("kern.fuxi_power_mode", fuxiLoadIntPref(@"PowerMode", 0));
         fuxiWriteKernelWake("kern.fuxi_extreme_thermal", fuxiLoadPref(@"ExtremeThermal", NO) ? 1 : 0);
         fuxiWriteKernelWake("kern.fuxi_extreme_perf", fuxiLoadPref(@"ExtremePerf", NO) ? 1 : 0);
+        fuxiStartSpringBoardChargeMonitor();
 
         /* Run boot-time shader integrity check once SpringBoard UI scene is up */
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)),
