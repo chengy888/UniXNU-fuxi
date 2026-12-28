@@ -1798,75 +1798,51 @@ static BOOL fuxiIsBatteryHealthDetailVC(UIViewController *vc) {
            [clsName rangeOfString:@"BatteryHealth" options:NSCaseInsensitiveSearch].location != NSNotFound;
 }
 
-static void fuxiAttachBatteryHealthUI(UIViewController *vc) {
-    if (fuxiIsBatteryHealthDetailVC(vc)) {
-        UIScrollView *sv = fuxiFindMainScrollView(vc.view, 0);
-        if (!sv) return;
-        CGFloat w = sv.bounds.size.width;
-        if (w < 200.0) return;
-
-        FuxiBatteryHealthCard *card = (FuxiBatteryHealthCard *)[sv viewWithTag:kFuxiBattHealthCardTag];
-        BOOL isNew = NO;
-        if (!card || ![card isKindOfClass:[FuxiBatteryHealthCard class]]) {
-            card = [[FuxiBatteryHealthCard alloc] init];
-            [sv addSubview:card];
-            isNew = YES;
-        } else {
-            [card refreshData];
-        }
-        CGFloat topInset = kFuxiBattCardHeight + 24.0;
-        UIEdgeInsets inset = sv.contentInset;
-        if (inset.top < topInset - 1.0) {
-            inset.top = topInset;
-            sv.contentInset = inset;
-            if (isNew) {
-                [sv setContentOffset:CGPointMake(sv.contentOffset.x, -sv.adjustedContentInset.top) animated:NO];
-            }
-        }
-        card.frame = CGRectMake(16.0, -(kFuxiBattCardHeight + 12.0), w - 32.0, kFuxiBattCardHeight);
-        [sv bringSubviewToFront:card];
+static void fuxiHideSpinnersInView(UIView *v, int depth) {
+    if (!v || depth > 10) return;
+    if ([v isKindOfClass:[UIActivityIndicatorView class]]) {
+        UIActivityIndicatorView *ind = (UIActivityIndicatorView *)v;
+        [ind stopAnimating];
+        ind.hidden = YES;
+        ind.alpha = 0.0;
         return;
     }
-
-    if (fuxiIsBatteryMainVC(vc)) {
-        UIScrollView *sv = fuxiFindMainScrollView(vc.view, 0);
-        if (!sv) return;
-        CGFloat w = sv.bounds.size.width;
-        if (w < 200.0) return;
-
-        FuxiBatteryHealthEntryCard *entry = (FuxiBatteryHealthEntryCard *)[sv viewWithTag:kFuxiBattEntryTag];
-        BOOL isNew = NO;
-        if (!entry || ![entry isKindOfClass:[FuxiBatteryHealthEntryCard class]]) {
-            entry = [[FuxiBatteryHealthEntryCard alloc] initWithHostVC:vc];
-            [sv addSubview:entry];
-            isNew = YES;
-        } else {
-            entry.hostVC = vc;
-            [entry refreshSummary];
-        }
-
-        if ([sv isKindOfClass:[UICollectionView class]]) {
-            UICollectionView *cv = (UICollectionView *)sv;
-            BOOL tagChanged = (cv.tag != kFuxiBattCVTag);
-            cv.tag = kFuxiBattCVTag;
-            if (tagChanged || isNew) {
-                [cv.collectionViewLayout invalidateLayout];
-            }
-            CGFloat sec0MaxY = fuxiGeneralAnchorSectionMaxY(cv, 0);
-            if (sec0MaxY > 10.0) {
-                entry.frame = CGRectMake(16.0, sec0MaxY + 12.0, w - 32.0, kFuxiBattEntryHeight);
-                [sv bringSubviewToFront:entry];
-                return;
-            }
-        }
-        UIEdgeInsets inset = sv.contentInset;
-        if (inset.top < kFuxiBattEntrySlotHeight - 1.0) {
-            inset.top = kFuxiBattEntrySlotHeight;
-            sv.contentInset = inset;
-        }
-        entry.frame = CGRectMake(16.0, -(kFuxiBattEntryHeight + 12.0), w - 32.0, kFuxiBattEntryHeight);
-        [sv bringSubviewToFront:entry];
+    for (UIView *sub in v.subviews) {
+        fuxiHideSpinnersInView(sub, depth + 1);
     }
+}
+
+static void fuxiAttachBatteryHealthUI(UIViewController *vc) {
+    if (!fuxiIsBatteryHealthDetailVC(vc)) return;
+    fuxiHideSpinnersInView(vc.view, 0);
+
+    UIScrollView *sv = fuxiFindMainScrollView(vc.view, 0);
+    if (!sv) return;
+    CGFloat w = sv.bounds.size.width;
+    if (w < 200.0) return;
+
+    FuxiBatteryHealthCard *card = (FuxiBatteryHealthCard *)[sv viewWithTag:kFuxiBattHealthCardTag];
+    BOOL isNew = NO;
+    if (!card || ![card isKindOfClass:[FuxiBatteryHealthCard class]]) {
+        card = [[FuxiBatteryHealthCard alloc] init];
+        [sv addSubview:card];
+        isNew = YES;
+    } else {
+        [card refreshData];
+    }
+    /* Position our 5-row card cleanly over Apple's empty loading spinner slot so it flows directly into 优化电池充电 */
+    CGFloat topInset = kFuxiBattCardHeight - 28.0;
+    if (topInset < 180.0) topInset = 180.0;
+    UIEdgeInsets inset = sv.contentInset;
+    if (inset.top < topInset - 1.0) {
+        inset.top = topInset;
+        sv.contentInset = inset;
+        if (isNew) {
+            [sv setContentOffset:CGPointMake(sv.contentOffset.x, -sv.adjustedContentInset.top) animated:NO];
+        }
+    }
+    card.frame = CGRectMake(16.0, -(topInset - 12.0), w - 32.0, kFuxiBattCardHeight);
+    [sv bringSubviewToFront:card];
 }
 
 static CGSize (*gOrigCVLContentSize)(id, SEL);
@@ -1950,12 +1926,18 @@ static void fuxiUIVCViewDidAppear(id self, SEL cmd, BOOL animated) {
         UIViewController *vc = (UIViewController *)self;
         fuxiAttachPerfEntryToGeneralVC(vc, YES);
         fuxiAttachBatteryHealthUI(vc);
-        if (fuxiIsGeneralViewController(vc) || fuxiIsBatteryMainVC(vc) || fuxiIsBatteryHealthDetailVC(vc)) {
+        if (fuxiIsGeneralViewController(vc) || fuxiIsBatteryHealthDetailVC(vc)) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120 * NSEC_PER_MSEC)),
                            dispatch_get_main_queue(), ^{
                 fuxiAttachPerfEntryToGeneralVC(vc, YES);
                 fuxiAttachBatteryHealthUI(vc);
             });
+            if (fuxiIsBatteryHealthDetailVC(vc)) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(500 * NSEC_PER_MSEC)),
+                               dispatch_get_main_queue(), ^{
+                    fuxiHideSpinnersInView(vc.view, 0);
+                });
+            }
         }
     }
 }
