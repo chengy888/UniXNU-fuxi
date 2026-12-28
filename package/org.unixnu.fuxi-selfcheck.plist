@@ -6,7 +6,7 @@
 	<string>org.unixnu.fuxi-selfcheck</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/private/var/ngpu/bin/fuxi-selfcheck</string>
+		<string>/usr/libexec/fuxi-selfcheck</string>
 		<string>--boot</string>
 	</array>
 	<key>RunAtLoad</key>
