@@ -690,4 +690,80 @@ static inline uint32_t sheng_gold_shed_update(
 
 /* GPU DCVS thermal policy (MiCode gpuss-0..7 95 C / 5 C hyst + xo-therm pressure_level >= 3)
  * lives solely in GpuDcvsPolicy.h to avoid diverging duplicate policy tables. */
+
+/* Official Xiaomi 13 (fuxi, HyperOS OS3.0.309.0 odm/etc/thermal-normal.conf) 3-mode skin thermal policy:
+ *   mode 0 = Balanced (均衡): official HyperOS thermal-normal.conf thresholds verbatim (offset = 0 C)
+ *   mode 1 = Power Save (省电): 1 tier cooler (-5 C = -5000 mC)
+ *   mode 2 = Performance (性能): 1 tier warmer (+5 C = +5000 mC) */
+enum {
+    FUXI_THERMAL_STEP_MC = 5000
+};
+
+static inline int32_t fuxi_thermal_mode_offset_mc(uint32_t power_mode)
+{
+    if (power_mode == 1u) return -FUXI_THERMAL_STEP_MC;
+    if (power_mode == 2u) return FUXI_THERMAL_STEP_MC;
+    return 0;
+}
+
+typedef struct {
+    int32_t trig_mc;
+    int32_t clr_mc;
+    uint32_t khz;
+} FuxiSkinStep;
+
+/* [NORMAL-SS-CPU0] from Xiaomi 13 OS3.0.309.0 odm/etc/thermal-normal.conf */
+static const FuxiSkinStep kFuxiSkinCpu0[2] SHENG_THERMAL_RO_CONST = {
+    { 45000, 43000, 1459200u },
+    { 48000, 46000, 1113600u },
+};
+
+/* [NORMAL-SS-CPU3] from Xiaomi 13 OS3.0.309.0 odm/etc/thermal-normal.conf */
+static const FuxiSkinStep kFuxiSkinCpu3[9] SHENG_THERMAL_RO_CONST = {
+    { 39000, 37000, 1920000u },
+    { 41000, 39000, 1651200u },
+    { 42000, 41000, 1286400u },
+    { 43000, 42000, 1171200u },
+    { 45000, 44000, 1056000u },
+    { 46000, 45000,  940800u },
+    { 47000, 46000,  844800u },
+    { 48000, 47000,  729600u },
+    { 50000, 48000,  614400u },
+};
+
+/* [NORMAL-SS-CPU7] from Xiaomi 13 OS3.0.309.0 odm/etc/thermal-normal.conf */
+static const FuxiSkinStep kFuxiSkinCpu7[7] SHENG_THERMAL_RO_CONST = {
+    { 39000, 37000, 1843200u },
+    { 41000, 39000, 1593600u },
+    { 42000, 41000, 1248000u },
+    { 43000, 42000, 1132800u },
+    { 46000, 45000,  998400u },
+    { 47000, 46000,  864000u },
+    { 48000, 47000,  729600u },
+};
+
+/* Evaluate stateful hysteresis skin-temp CPU ceiling (returns 0 if uncapped, else kHz cap). */
+static inline uint32_t fuxi_official_skin_cap_khz(
+    unsigned domain,
+    int32_t skin_mc,
+    uint32_t power_mode,
+    uint8_t *active_step)
+{
+    if (!active_step) return 0u;
+    if (skin_mc == THERMAL_NONE || domain > 2u) {
+        *active_step = 0u;
+        return 0u;
+    }
+    const FuxiSkinStep *tbl = (domain == 0u) ? kFuxiSkinCpu0
+                            : (domain == 1u) ? kFuxiSkinCpu3
+                                             : kFuxiSkinCpu7;
+    const unsigned count = (domain == 0u) ? 2u : (domain == 1u ? 9u : 7u);
+    const int32_t off = fuxi_thermal_mode_offset_mc(power_mode);
+    unsigned cur = *active_step;
+    if (cur > count) cur = count;
+    while (cur < count && skin_mc >= tbl[cur].trig_mc + off) ++cur;
+    while (cur > 0u && skin_mc <= tbl[cur - 1u].clr_mc + off) --cur;
+    *active_step = (uint8_t)cur;
+    return cur > 0u ? tbl[cur - 1u].khz : 0u;
+}
 #endif

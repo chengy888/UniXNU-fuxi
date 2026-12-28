@@ -40,6 +40,7 @@ extern "C" {
 extern "C" bool sheng_thermal_boost_snapshot(ShengThermalBoostSnapshot *out) __attribute__((weak_import));
 extern "C" volatile uint32_t native_legacy_panel_off __attribute__((weak_import));
 extern "C" volatile uint32_t sheng_gpu_busy_pm __attribute__((weak_import));
+extern "C" volatile int32_t fuxi_virtual_skin_mc = THERMAL_NONE;
 extern "C" volatile int32_t native_fuxi_xo_mc __attribute__((weak_import));
 extern "C" { volatile int32_t sheng_battery_ac_connected = -1; }
 
@@ -455,6 +456,12 @@ class AppleSmartBattery : public IOPMPowerSource {
 
         ShengCtOutput out = {};
         sheng_ct_step(&chargeThermal, &in, &out);
+        if (chargeThermal.has_virtual) {
+            __atomic_store_n(&fuxi_virtual_skin_mc, chargeThermal.virtual_mc, __ATOMIC_RELEASE);
+        } else if (snap.temperature_valid) {
+            /* On battery without charger, approximate Xiaomi VIRTUAL-SENSOR0 (+3.268 C offset over battery NTC). */
+            __atomic_store_n(&fuxi_virtual_skin_mc, (int32_t)snap.temperature * 10 + 3268, __ATOMIC_RELEASE);
+        }
         if (out.write_due) {
             sheng_battmgr_set_thermal_level(&bm, (int)out.thermal_level);
             sheng_battmgr_set_wls_thermal_level(&bm, snap.wireless ? (int)out.thermal_level : 0);

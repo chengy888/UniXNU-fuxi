@@ -283,3 +283,30 @@ SYSCTL_PROC(_kern, OID_AUTO, fuxi_ttw,
 SYSCTL_PROC(_kern, OID_AUTO, fuxi_rtw,
             CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
             fuxi_sysctl_rtw, "I", d_fuxi_rtw);
+
+/* 3-mode thermal & CPU/GPU performance profile selector: 0=均衡(Balanced), 1=省电(PowerSave), 2=性能(Performance). */
+extern volatile uint32_t sheng_power_mode __attribute__((weak_import));
+extern void sheng_power_policy_set_mode(uint32_t mode, int from_userspace) __attribute__((weak_import));
+
+static int
+fuxi_sysctl_power_mode SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+    int val = (&sheng_power_mode) ? (int)__atomic_load_n(&sheng_power_mode, __ATOMIC_ACQUIRE) : 0;
+    const int err = sysctl_handle_int(oidp, &val, 0, req);
+    if (err || !req->newptr) return err;
+    if (val < 0 || val > 2) return EINVAL;
+    if (&sheng_power_policy_set_mode) {
+        sheng_power_policy_set_mode((uint32_t)val, 1);
+    } else if (&sheng_power_mode) {
+        __atomic_store_n(&sheng_power_mode, (uint32_t)val, __ATOMIC_RELEASE);
+    }
+    printf("[fuxi-pm] sysctl kern.fuxi_power_mode=%d (0=Balanced,1=PowerSave,2=Performance)\n", val);
+    return 0;
+}
+
+static const char d_fuxi_power_mode[] BDE_DC =
+    "Xiaomi 13 thermal & CPU/GPU mode (0=Balanced, 1=PowerSave, 2=Performance)";
+SYSCTL_PROC(_kern, OID_AUTO, fuxi_power_mode,
+            CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+            fuxi_sysctl_power_mode, "I", d_fuxi_power_mode);

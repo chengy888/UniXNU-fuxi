@@ -22,6 +22,10 @@ Subsystem status and hardware verification records are maintained in [porting.to
 ## Changelog
 
 ### 2026-12-28
+- **Official Xiaomi 13 3-Mode Thermal Policy (±5 °C Steps) & 3-Mode CPU/GPU Scheduler (`package/{ThermalPolicy.h,GpuDcvsPolicy.h,CpuFreqSnapshot.h,CpuFreqProbe.cpp,ShengBattery.cpp,BootDiagExport.c}`)**:
+  - Replaced CPU/skin thermal throttling with the official decrypted Xiaomi 13 HyperOS 3 (`OS3.0.309.0`) `thermal-normal.conf` virtual-skin curve (`CPU0: 45/48 °C`, `CPU3: 39..50 °C` 9-step, `CPU7: 39..48 °C` 7-step with hysteresis, fed by `ShengBattery.cpp` `fuxi_virtual_skin_mc`) as **Balanced (`mode=0`)**, shifted **`-5 °C`** for **Power Save (`mode=1`)** and **`+5 °C`** for **Performance (`mode=2`)** (matching GPU `max_mc = 90 / 95 / 100 °C` and CPU turbo thresholds).
+  - Kept the `v11` scheduler as **Balanced (`mode=0`)**, stepped CPU & GPU down 1 tier for **Power Save (`mode=1`)** (no turbo, `HID_GENTLE`, `L3_MIN`, GPU `1/1/5 = 220/220/475 MHz`), and stepped CPU & GPU up 1 tier for **Performance (`mode=2`)** (`fastRamp=550`, `boostBusyMin=600/750`, `frame_pct >= 80/90/100%`, `L3_MAX`, `MemBCM max_tier=2`, `gameKnee`/`antiLmh` bypassed, `downHold=200/96/64 ms`, GPU `3/5/8 = 348/475/680 MHz`).
+  - Exported live runtime switching via `sysctl -w kern.fuxi_power_mode=0|1|2` (`0=Balanced`, `1=Power Save`, `2=Performance`; rejects invalid values with `EINVAL`), verified by host unit tests and live `fastboot boot` on Xiaomi 13 (`fuxi`).
 - **Zero-Performance-Loss Power Optimization (`package/BootWatchdogPolicy.c`, `package/CpuFreqProbe.cpp`)**:
   - Added ANE-absent `com.apple.intelligenceflow.intelligenceflowd` to `always_disabled_jobs[]` and gated `com.apple.cameracaptured` off when `cam=0` (matching `modem=0` → `CommCenter`, keeping `cam=1` 100% enabled; both overridable via `enable-jobs=`).
   - Tuned UFS 4.0 Auto-Hibern8 from `15 ms` to `5 ms` (`native-ufs-ah8=5`, 3× faster M-PHY sleep, zero throughput loss).

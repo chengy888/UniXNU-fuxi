@@ -215,6 +215,17 @@ static inline sheng_cpufreq_policy sheng_cpufreq_compute_policy_ex(
         p.l3_mode = SHENG_CPUFREQ_L3_ADAPTIVE;
         p.mem_bcm_max_tier = 1u;
         p.sched_low_power = 1u;
+    } else if (power_mode == SHENG_CPUFREQ_PM_HIGH_POWER) {
+        /* Performance mode: 1 CPU tier higher (aggressive framing floors, full turbo, L3 max, DDR Tier 2). */
+        p.allow_turbo = 1u;
+        p.hid_boost_mode = SHENG_CPUFREQ_HID_FULL;
+        if (p.frame_pct[0] < 80u) p.frame_pct[0] = 80u;
+        if (p.frame_pct[1] < 90u) p.frame_pct[1] = 90u;
+        p.frame_pct[2] = 100u;
+        p.l3_mode = SHENG_CPUFREQ_L3_MAX;
+        p.mem_bcm_max_tier = 2u;
+        p.poll_active_ms = 8u;
+        p.poll_idle_ms = 12u;
     }
 
     if (panel_off) {

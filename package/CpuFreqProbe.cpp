@@ -88,6 +88,7 @@ extern volatile uint32_t native_external_display_active __attribute__((weak_impo
 extern volatile uint32_t sheng_thermal_pressure_level __attribute__((weak_import));
 extern volatile uint32_t sheng_sched_low_power __attribute__((weak_import));
 extern volatile uint32_t sheng_gpu_busy_pm __attribute__((weak_import));
+extern volatile int32_t fuxi_virtual_skin_mc __attribute__((weak_import));
 extern void sheng_wifi_awdl_panel_power(int on) __attribute__((weak_import));
 extern int sheng_edge_prime_cpu __attribute__((weak_import));
 bool sheng_sched_has_active_gpu_render(void) __attribute__((weak_import));
@@ -746,6 +747,11 @@ bool boostAdmitted(unsigned d, uint64_t nowNs, uint32_t stateKHz, uint32_t voted
         gBoostThermalLatched[d] = true;
         return false;
     }
+    const int32_t modeOff = fuxi_thermal_mode_offset_mc(readPowerMode());
+    int32_t effBoostMaxMc = gBoostMaxMc + modeOff;
+    if (effBoostMaxMc > 103000) effBoostMaxMc = 103000;
+    int32_t effBoostResumeMc = gBoostResumeMc + modeOff;
+    if (effBoostResumeMc > 98000) effBoostResumeMc = 98000;
     if (gThermalLegacy) {
         if (snap.over_any) {
             gBoostThermalLatched[d] = true;
@@ -762,7 +768,7 @@ bool boostAdmitted(unsigned d, uint64_t nowNs, uint32_t stateKHz, uint32_t voted
             return false;
         }
     } else {
-        if (gMemThermalActive || (snap.mem_mc != kThermalNone && snap.mem_mc >= 90000)) return false;
+        if (gMemThermalActive || (snap.mem_mc != kThermalNone && snap.mem_mc >= 90000 + modeOff)) return false;
         // Clear pending HW LMh IRQ and skip boost this window without sticky thermal latch; ignore unmapped GIC (2).
         if (snap.lmh_pending[d] == 1u) {
             if (gDomain[d].va) wr32(gDomain[d].va, kRegIntrClr, kIntrClrLmh);
@@ -770,12 +776,12 @@ bool boostAdmitted(unsigned d, uint64_t nowNs, uint32_t stateKHz, uint32_t voted
         }
         if (stateKHz && votedKHz && (uint64_t)stateKHz * 100ull < (uint64_t)votedKHz * 88ull) return false;
     }
-    if (mc >= gBoostMaxMc) {
+    if (mc >= effBoostMaxMc) {
         gBoostThermalLatched[d] = true;
         return false;
     }
     if (gBoostThermalLatched[d]) {
-        if (mc > gBoostResumeMc) return false;
+        if (mc > effBoostResumeMc) return false;
         gBoostThermalLatched[d] = false;
     }
     return true;
@@ -990,6 +996,7 @@ void governorThread(void *, wait_result_t) {
     sheng_render_workload_state renderWorkloadSt = {};
     sheng_game_knee_state gameKneeSt = {};
     sheng_mem_bcm_cap_state memBcmCapSt = {};
+    uint8_t skinStep[3] = {0u, 0u, 0u};
     uint32_t curRecMask = SHENG_CPU_MASK_ALL;
     uint64_t panelOffQuietNs = 0;
     uint32_t curPsciParkedMask = 0u;
@@ -1013,6 +1020,7 @@ void governorThread(void *, wait_result_t) {
                 renderWorkloadSt = {};
                 gameKneeSt = {};
                 memBcmCapSt = {};
+                skinStep[0] = skinStep[1] = skinStep[2] = 0u;
                 wasSleeping = true;
             } else if (gMemBcm.ready && gMemBcm.inFlight) {
                 lockMemBcm();
@@ -1040,6 +1048,7 @@ void governorThread(void *, wait_result_t) {
             renderWorkloadSt = {};
             gameKneeSt = {};
             memBcmCapSt = {};
+            skinStep[0] = skinStep[1] = skinStep[2] = 0u;
             curRecMask = __atomic_load_n(&gAppliedRecMask, __ATOMIC_ACQUIRE);
             curPsciParkedMask = 0u;
             brightQuietNs = 0ull;
@@ -1200,11 +1209,12 @@ void governorThread(void *, wait_result_t) {
         // directly at 1-2% GPU busy, setting hasGpuRender=true; only treat it as active GPU load
         // when GPU busy is genuine (>= 80 pm or sustained renderFraming with >= 50 pm).
         const bool activeGpuLoad = hasGpuRender && (gpuBusyPm >= 80u || (renderFraming && gpuBusyPm >= 50u));
-        const int gameKneeAllow = (!gThermalLegacy && gGameKneeEnabled && !panelOff && powerMode != SHENG_PM_LOW_POWER) ? 1 : 0;
+        const bool highPerf = (powerMode == SHENG_PM_HIGH_POWER);
+        const int gameKneeAllow = (!gThermalLegacy && !highPerf && gGameKneeEnabled && !panelOff && powerMode != SHENG_PM_LOW_POWER) ? 1 : 0;
         const bool gameKneeActive = sheng_game_knee_update(
             &gameKneeSt, gameKneeAllow, (hasRenderTelemetry && renderFraming) ? 1 : 0,
             gpuBusyPm, (uint32_t)busy[1], (uint32_t)busy[2]) != 0;
-        const bool antiLmhActive = !gThermalLegacy && gAntiLmhEnabled && !panelOff &&
+        const bool antiLmhActive = !gThermalLegacy && !highPerf && gAntiLmhEnabled && !panelOff &&
             powerMode != SHENG_PM_LOW_POWER && hasRenderTelemetry && renderFraming &&
             gpuBusyPm >= 500u && pHotMc != kThermalNone && pHotMc >= 86000;
         if (renderFraming && busy[2] >= 500u) d1ActiveHoldNs = 250000000ull;
@@ -1254,7 +1264,8 @@ void governorThread(void *, wait_result_t) {
             const uint32_t curKHz = levelKHz(l, cur[d]);
             const uint32_t stateKHz = (rd32(w.va, kRegDomainState) & 0xff) * kXoKHz;
             unsigned want = effMax;
-            if (busy[d] < 700) {
+            const uint64_t fastRampBusy = highPerf ? 550ull : 700ull;
+            if (busy[d] < fastRampBusy) {
                 const uint64_t need = (uint64_t)curKHz * busy[d] * 150 / 100000;
                 want = 0;
                 while (want < effMax && l.khz[want] < need) ++want;
@@ -1301,7 +1312,7 @@ void governorThread(void *, wait_result_t) {
                 // so synchronous XPC daemons (cfprefsd/lsd/tccd/runningboardd) do not stall ExtensionKit/UI clicks.
                 // Suppressed during active GPU render (gaming), LPM, panel-off, or thermal pressure.
                 if (gD0HidBoost && boost && policy.hid_boost_mode == SHENG_CPUFREQ_HID_FULL &&
-                    !hasGpuRender && !panelOff && effPressure == 0u && powerMode == SHENG_PM_AUTO) {
+                    !hasGpuRender && !panelOff && effPressure == 0u && powerMode != SHENG_PM_LOW_POWER) {
                     while (want < effMax && (uint64_t)l.khz[want] * 100ull < (uint64_t)l.khz[effMax] * 75ull) ++want;
                 }
             }
@@ -1319,7 +1330,9 @@ void governorThread(void *, wait_result_t) {
                 boostAdmitted(d, thermNowNs, stateKHz, w.voted >= 0 ? w.votedKHz : 0,
                               &sheng_thermal_boost_snapshot ? &tsnap : nullptr, tsnapHave) &&
                 !d2MultiGoldRailBlock && !((gameKneeActive || antiLmhActive) && d > 0u);
-            const uint64_t boostBusyMin = (!gThermalLegacy && d == 2) ? 750ull : 900ull;
+            const uint64_t boostBusyMin = highPerf
+                ? (d == 2 ? 600ull : 750ull)
+                : ((!gThermalLegacy && d == 2) ? 750ull : 900ull);
             if (boostAllowed && busy[d] >= boostBusyMin)
                 want = l.count;
             // Monotonic active thermal ceiling applied AFTER boostAllowed (verified via fresh snapshot).
@@ -1345,6 +1358,21 @@ void governorThread(void *, wait_result_t) {
                         }
                         if (effPressure >= 3u) thermalUrgent = true;
                     }
+                }
+            }
+            if (!gThermalLegacy) {
+                // Official Xiaomi 13 OS3.0.309.0 thermal-normal.conf virtual-skin cap:
+                // mode 0 (Balanced) = official curve, mode 1 (PowerSave) = -5 C, mode 2 (Performance) = +5 C.
+                const int32_t skinMc = (&fuxi_virtual_skin_mc != nullptr)
+                    ? __atomic_load_n(&fuxi_virtual_skin_mc, __ATOMIC_ACQUIRE) : kThermalNone;
+                const uint32_t skinCap = fuxi_official_skin_cap_khz(d, skinMc, powerMode, &skinStep[d]);
+                if (skinCap > 0u && skinCap < l.khz[nonTurboMax]) {
+                    if (want > nonTurboMax) want = nonTurboMax;
+                    while (want > 0 && l.khz[want] > skinCap) --want;
+                    if (d == 0 && effEFloorKHz && l.khz[nonTurboMax] >= 1500000) {
+                        while (want + 1 < l.count && l.khz[want] < effEFloorKHz) ++want;
+                    }
+                    if (want < cur[d]) thermalUrgent = true;
                 }
             }
             if (d == 0 && !gThermalLegacy && gEShedEnabled) {
@@ -1397,8 +1425,10 @@ void governorThread(void *, wait_result_t) {
                 cur[d] = want; downNs[d] = 0; setLevel(d, want); ++changes[d];
             } else if (want < cur[d]) {
                 downNs[d] += ns;
-                const uint64_t downHoldNs = (!gThermalLegacy && heavyFraming && d == 2) ? 160000000ull
-                                          : (heavyFraming ? 64000000ull : 32000000ull);
+                const uint64_t downHoldNs = highPerf
+                    ? ((heavyFraming && d == 2) ? 200000000ull : (heavyFraming ? 96000000ull : 64000000ull))
+                    : ((!gThermalLegacy && heavyFraming && d == 2) ? 160000000ull
+                       : (heavyFraming ? 64000000ull : 32000000ull));
                 const bool forceDrop = (cur[d] == l.count && !boostAllowed) ||
                                        thermalUrgent ||
                                        (cur[d] > effMax && !(cur[d] == l.count && boostAllowed));
