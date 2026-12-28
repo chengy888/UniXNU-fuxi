@@ -190,9 +190,44 @@ static void fxlog(const char *fmt, ...)
     }
 }
 
+static void fuxiRestorePersistedSettings(void)
+{
+    NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:
+        @"/var/mobile/Library/Preferences/org.unixnu.fuxi.displaywake.plist"];
+    if (![prefs isKindOfClass:[NSDictionary class]]) return;
+    NSNumber *pm = prefs[@"PowerMode"];
+    NSNumber *et = prefs[@"ExtremeThermal"];
+    NSNumber *ep = prefs[@"ExtremePerf"];
+    NSNumber *ttw = prefs[@"TapToWake"];
+    NSNumber *rtw = prefs[@"RaiseToWake"];
+    if (pm) {
+        int v = [pm intValue];
+        if (v < 0 || v > 2) v = 0;
+        (void)sysctlbyname("kern.fuxi_power_mode", NULL, NULL, &v, sizeof(v));
+    }
+    if (et) {
+        int v = [et boolValue] ? 1 : 0;
+        (void)sysctlbyname("kern.fuxi_extreme_thermal", NULL, NULL, &v, sizeof(v));
+    }
+    if (ep) {
+        int v = [ep boolValue] ? 1 : 0;
+        (void)sysctlbyname("kern.fuxi_extreme_perf", NULL, NULL, &v, sizeof(v));
+    }
+    if (ttw) {
+        int v = [ttw boolValue] ? 1 : 0;
+        (void)sysctlbyname("kern.fuxi_ttw", NULL, NULL, &v, sizeof(v));
+    }
+    if (rtw) {
+        int v = [rtw boolValue] ? 1 : 0;
+        (void)sysctlbyname("kern.fuxi_rtw", NULL, NULL, &v, sizeof(v));
+    }
+}
+
 int main(void)
 {
     @autoreleasepool {
+        /* Restore saved Performance Settings & wake toggles on every boot (runs as root via launchd). */
+        fuxiRestorePersistedSettings();
         // Only run live console os_log streaming on usb_debug=true diagnostic builds.
         char bootargs[1024] = {0};
         size_t bootargs_len = sizeof(bootargs) - 1;
