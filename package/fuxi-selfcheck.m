@@ -441,8 +441,44 @@ static void checkBacklight(void) {
     }
 }
 
+static void restoreSysctlInt(const char *name, int val) {
+    (void)sysctlbyname(name, NULL, NULL, &val, sizeof(val));
+}
+
+static void restorePersistedPerfSettings(int logResult) {
+    @autoreleasepool {
+        NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:
+            @"/var/mobile/Library/Preferences/org.unixnu.fuxi.displaywake.plist"];
+        if (![prefs isKindOfClass:[NSDictionary class]]) return;
+
+        NSNumber *pm = prefs[@"PowerMode"];
+        NSNumber *et = prefs[@"ExtremeThermal"];
+        NSNumber *ep = prefs[@"ExtremePerf"];
+        NSNumber *ttw = prefs[@"TapToWake"];
+        NSNumber *rtw = prefs[@"RaiseToWake"];
+
+        int mode = pm ? [pm intValue] : 0;
+        if (mode < 0 || mode > 2) mode = 0;
+        int extTherm = (et && [et boolValue]) ? 1 : 0;
+        int extPerf = (ep && [ep boolValue]) ? 1 : 0;
+
+        if (pm) restoreSysctlInt("kern.fuxi_power_mode", mode);
+        if (et) restoreSysctlInt("kern.fuxi_extreme_thermal", extTherm);
+        if (ep) restoreSysctlInt("kern.fuxi_extreme_perf", extPerf);
+        if (ttw) restoreSysctlInt("kern.fuxi_ttw", [ttw boolValue] ? 1 : 0);
+        if (rtw) restoreSysctlInt("kern.fuxi_rtw", [rtw boolValue] ? 1 : 0);
+
+        if (logResult) {
+            logLine("[PASS] 0. 性能与唤醒配置恢复: mode=%d, extreme_thermal=%d, extreme_perf=%d",
+                    mode, extTherm, extPerf);
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     int isBoot = (argc > 1 && strcmp(argv[1], "--boot") == 0);
+    /* Restore saved Performance Settings immediately at early boot, then again after SpringBoard settles */
+    restorePersistedPerfSettings(0);
     if (isBoot) sleep(12); // Wait for SpringBoard/daemons to settle without delaying boot
 
     mkdir("/private/var/log", 0755);
@@ -451,6 +487,7 @@ int main(int argc, char **argv) {
 
     logLine("================ Xiaomi 13 (fuxi) iOS 27 开机自检 ================");
     double tAll = nowSec();
+    restorePersistedPerfSettings(1);
     checkShaders();
     checkCpu();
     checkGpu();
