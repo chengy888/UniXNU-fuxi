@@ -226,13 +226,18 @@ static void fuxiRestorePersistedSettings(void)
 int main(void)
 {
     @autoreleasepool {
-        /* Restore saved Performance Settings & wake toggles on every boot (runs as root via launchd). */
+        /* Restore saved Performance Settings & wake toggles on every boot (runs as root via launchd).
+         * Retry after 5s and 15s so late /var mount or powerd boot init cannot reset saved values. */
         fuxiRestorePersistedSettings();
         // Only run live console os_log streaming on usb_debug=true diagnostic builds.
         char bootargs[1024] = {0};
         size_t bootargs_len = sizeof(bootargs) - 1;
         if (sysctlbyname("kern.bootargs", bootargs, &bootargs_len, NULL, 0) != 0 ||
             !strstr(bootargs, "qcom-usb-debug=1")) {
+            sleep(5);
+            fuxiRestorePersistedSettings();
+            sleep(10);
+            fuxiRestorePersistedSettings();
             return 0;
         }
         // fuxi round 19: launchd did not start the job with StandardOutPath /dev/console (no AMFI exec line in round 18);
