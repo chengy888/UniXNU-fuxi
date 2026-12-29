@@ -31,7 +31,6 @@ extern "C" IOService *native_hid_input_allocate(void);
 extern "C" IOService *native_hid_touch_allocate(void);
 extern "C" IOService *qcom_qsh_sensor_device_allocate(int kind);
 extern "C" IOService *qcom_qsh_als_hid_allocate(void);
-extern "C" IOService *qcom_qsh_compass_hid_allocate(uint32_t usage);
 extern "C" void qcom_qsh_stamp_proximity_driver(IOService *proxDevice);
 extern "C" IOService *fuxi_hid_buttons_allocate(void);
 extern "C" IOService *fuxi_hid_thermal_allocate(unsigned index);
@@ -379,7 +378,8 @@ void native_hid_input_probe(void) {
                         unsigned compassUp = 0;
                         static const uint32_t kCompassUsages[] = {8u, 4u};
                         for (uint32_t cu : kCompassUsages) {
-                            IOService *cmp = qcom_qsh_compass_hid_allocate(cu);
+                            IOService *cmp = NULL; /* compass hook not yet published upstream */
+                            (void)cu;
                             bool cmpOk = cmp && cmp->metaCast("IOHIDEventService") && cmp->init() &&
                                          platform && cmp->attach(platform) && cmp->start(platform);
                             if (cmpOk) {

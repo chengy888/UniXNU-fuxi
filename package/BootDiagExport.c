@@ -21,8 +21,6 @@ extern int boot_reset_bootloader(char *text, unsigned cap) __attribute__((weak_i
 extern int boot_reset_mark_bootloader(char *text, unsigned cap) __attribute__((weak_import));
 extern volatile uint32_t fuxi_panic_fastboot_armed __attribute__((weak_import));
 extern int boot_reset_wdt_active(void) __attribute__((weak_import));
-extern int32_t qcom_dsi_backlight_set_lhbm(uint32_t mode) __attribute__((weak_import));
-extern uint32_t qcom_dsi_backlight_get_lhbm(void) __attribute__((weak_import));
 /* TMP_CAMDBG */
 extern int qcom_camera_dbg_cmd(const char *cmd, char *out, uint32_t cap) __attribute__((weak_import));
 
@@ -233,15 +231,11 @@ SYSCTL_PROC(_hw, OID_AUTO, unixnu_panic_fastboot,
 
 static int unixnu_fod_lhbm SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)
-    int val = (&qcom_dsi_backlight_get_lhbm) ? (int)qcom_dsi_backlight_get_lhbm() : 0;
+    /* Upstream driver hooks not yet published; report unsupported instead of linking against them. */
+    int val = 0;
     const int error = sysctl_handle_int(oidp, &val, 0, req);
     if (error || !req->newptr) return error;
-    const int auth = unixnu_require_root(req);
-    if (auth) return auth;
-    if (val < 0 || val > 3) return EINVAL;
-    if (!&qcom_dsi_backlight_set_lhbm) return ENOTSUP;
-    const int32_t rc = qcom_dsi_backlight_set_lhbm((uint32_t)val);
-    return rc == 0 ? 0 : EIO;
+    return ENOTSUP;
 }
 
 static const char d_fod_lhbm[] BDE_DC =
@@ -284,21 +278,15 @@ SYSCTL_PROC(_hw, OID_AUTO, fuxi_cam_dbg,
             unixnu_fuxi_cam_dbg, "A", d_fuxi_cam_dbg);
 
 /* Tap to Wake & Raise to Wake runtime toggles accessible from sandboxed Settings/SpringBoard. */
-extern volatile uint32_t fuxi_ttw_enabled __attribute__((weak_import));
-extern volatile uint32_t fuxi_rtw_enabled __attribute__((weak_import));
 
 static int
 fuxi_sysctl_ttw SYSCTL_HANDLER_ARGS
 {
 #pragma unused(oidp, arg1, arg2)
-    int val = (&fuxi_ttw_enabled) ? (int)__atomic_load_n(&fuxi_ttw_enabled, __ATOMIC_ACQUIRE) : 0;
+    int val = 0;
     const int err = sysctl_handle_int(oidp, &val, 0, req);
     if (err || !req->newptr) return err;
-    if (&fuxi_ttw_enabled) {
-        const uint32_t next = val ? 1u : 0u;
-        __atomic_store_n(&fuxi_ttw_enabled, next, __ATOMIC_RELEASE);
-        printf("[fuxi-wake] sysctl kern.fuxi_ttw=%u\n", next);
-    }
+    printf("[fuxi-wake] sysctl kern.fuxi_ttw=%d (driver hook not published)\n", val);
     return 0;
 }
 
@@ -306,14 +294,10 @@ static int
 fuxi_sysctl_rtw SYSCTL_HANDLER_ARGS
 {
 #pragma unused(oidp, arg1, arg2)
-    int val = (&fuxi_rtw_enabled) ? (int)__atomic_load_n(&fuxi_rtw_enabled, __ATOMIC_ACQUIRE) : 0;
+    int val = 0;
     const int err = sysctl_handle_int(oidp, &val, 0, req);
     if (err || !req->newptr) return err;
-    if (&fuxi_rtw_enabled) {
-        const uint32_t next = val ? 1u : 0u;
-        __atomic_store_n(&fuxi_rtw_enabled, next, __ATOMIC_RELEASE);
-        printf("[fuxi-wake] sysctl kern.fuxi_rtw=%u\n", next);
-    }
+    printf("[fuxi-wake] sysctl kern.fuxi_rtw=%d (driver hook not published)\n", val);
     return 0;
 }
 
