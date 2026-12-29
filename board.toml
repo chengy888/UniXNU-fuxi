@@ -16,8 +16,8 @@ page_size = 16384
 [userdata]
 # 12+256GB Xiaomi 13 (fuxi) LUN 0 userdata partition (4096-byte LBAs), targeted directly
 # via upstream UniXNU/ShengUfs.
-first_lba = 3110976
-last_lba = 62165000
+first_lba = 25150210
+last_lba = 61850620
 lba_bytes = 4096
 
 [components]
@@ -189,6 +189,7 @@ kernel_args = [
   "use_contiguous_hint=0",
   "native-source-storage=1",
   "native-ufs-root=1",
+  "vermeer-root-partition=unixnu",
   "data-persist=2",
   "-apfs_shared_datavolume",
   "smp=1",
