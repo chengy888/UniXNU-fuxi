@@ -84,4 +84,16 @@ static inline int br_set_bootloader(volatile uint32_t *obs, volatile uint32_t *c
   if (rc) return 30 + rc;
   return *after == next ? 0 : 40;
 }
+// Clears the reboot-reason cell back to normal boot (0), leaving bit 0, and reads it back.
+static inline int br_clear_bootloader(volatile uint32_t *obs, volatile uint32_t *chn, const struct br_arbiter *a, int apid, uint8_t *before,
+                                      uint8_t *after) {
+  int rc = br_read8(obs, a, apid, BR_REBOOT_CELL, before);
+  if (rc) return 10 + rc;
+  uint8_t next = (uint8_t)(*before & ~BR_REBOOT_MASK);
+  rc = br_write8(chn, apid, BR_REBOOT_CELL, next);
+  if (rc) return 20 + rc;
+  rc = br_read8(obs, a, apid, BR_REBOOT_CELL, after);
+  if (rc) return 30 + rc;
+  return *after == next ? 0 : 40;
+}
 #endif

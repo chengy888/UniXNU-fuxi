@@ -19,6 +19,10 @@ extern bool fuxi_board_clock_monotonic_active(void) __attribute__((weak_import))
 extern int fuxi_board_clock_monotonic_usecs(uint64_t sample[2]) __attribute__((weak_import));
 extern int boot_reset_bootloader(char *text, unsigned cap) __attribute__((weak_import));
 extern int boot_reset_mark_bootloader(char *text, unsigned cap) __attribute__((weak_import));
+extern volatile uint32_t fuxi_panic_fastboot_armed __attribute__((weak_import));
+extern int boot_reset_wdt_active(void) __attribute__((weak_import));
+extern int32_t qcom_dsi_backlight_set_lhbm(uint32_t mode) __attribute__((weak_import));
+extern uint32_t qcom_dsi_backlight_get_lhbm(void) __attribute__((weak_import));
 /* TMP_CAMDBG */
 extern int qcom_camera_dbg_cmd(const char *cmd, char *out, uint32_t cap) __attribute__((weak_import));
 
@@ -207,6 +211,44 @@ static const char d_reboot_bootloader[] BDE_DC =
 SYSCTL_PROC(_hw, OID_AUTO, unixnu_reboot_bootloader,
             CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
             unixnu_reboot_bootloader, "I", d_reboot_bootloader);
+
+static int unixnu_panic_fastboot SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+    int val = 0;
+    if (&fuxi_panic_fastboot_armed &&
+        __atomic_load_n(&fuxi_panic_fastboot_armed, __ATOMIC_ACQUIRE) != 0u) {
+        val |= 1;
+    }
+    if (&boot_reset_wdt_active && boot_reset_wdt_active()) {
+        val |= 2;
+    }
+    return SYSCTL_OUT(req, &val, sizeof(val));
+}
+
+static const char d_panic_fastboot[] BDE_DC =
+    "Auto-fastboot on panic/hang status bitmask (bit0=SDAM+panic-hook armed, bit1=Gunyah 30s WDT active)";
+SYSCTL_PROC(_hw, OID_AUTO, unixnu_panic_fastboot,
+            CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+            unixnu_panic_fastboot, "I", d_panic_fastboot);
+
+static int unixnu_fod_lhbm SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+    int val = (&qcom_dsi_backlight_get_lhbm) ? (int)qcom_dsi_backlight_get_lhbm() : 0;
+    const int error = sysctl_handle_int(oidp, &val, 0, req);
+    if (error || !req->newptr) return error;
+    const int auth = unixnu_require_root(req);
+    if (auth) return auth;
+    if (val < 0 || val > 3) return EINVAL;
+    if (!&qcom_dsi_backlight_set_lhbm) return ENOTSUP;
+    const int32_t rc = qcom_dsi_backlight_set_lhbm((uint32_t)val);
+    return rc == 0 ? 0 : EIO;
+}
+
+static const char d_fod_lhbm[] BDE_DC =
+    "Samsung E6 optical FOD LHBM spotlight (0=off, 1=white-1000nit, 2=green-500nit, 3=hbm-fod)";
+SYSCTL_PROC(_hw, OID_AUTO, unixnu_fod_lhbm,
+            CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+            unixnu_fod_lhbm, "I", d_fod_lhbm);
 
 /* TMP_CAMDBG: temporary live camera MMIO/bisect debug sysctl (removed after bring-up) */
 static int unixnu_fuxi_cam_dbg SYSCTL_HANDLER_ARGS {

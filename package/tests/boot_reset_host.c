@@ -109,6 +109,9 @@ int main(void) {
     assert(sdam[BR_REBOOT_CELL] == 0x05 && sdam[0x47] == 0xaa && sdam[0x49] == 0xbb &&
            wrote_apid == 7 && writes_seen == 1);
     rearm(); assert(br_read8(obs, &a, f.apid, BR_REBOOT_CELL, &after) == 0 && after == 0x05);
+    rearm(); chn[(0x1000 * f.apid) / 4] = 0;
+    assert(br_write8(chn, f.apid, BR_REBOOT_CELL, (uint8_t)(after & ~BR_REBOOT_MASK)) == 0);
+    assert(sdam[BR_REBOOT_CELL] == 0x01 && sdam[0x47] == 0xaa && sdam[0x49] == 0xbb);
     stop = 1; pthread_join(t, NULL); stop = 0;
 
     setup(0x70000001u, 40); assert(br_find(&a, &f) == 0); deny_writes = 1;

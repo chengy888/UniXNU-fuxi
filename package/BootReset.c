@@ -23,6 +23,7 @@ enum {
 
 enum {
     PsciVersion = 0x84000000u,
+    PsciSystemOff = 0x84000008u,
     PsciFeatures = 0x8400000au,
     PsciSystemReset = 0x84000009u,
     PsciSystemReset2_32 = 0x84000012u,
@@ -286,6 +287,53 @@ int boot_reset_bootloader(char *text, unsigned cap) {
     return 99;
 }
 
+int boot_reset_clear_bootloader(char *text, unsigned cap) {
+    struct reset_maps m;
+    uint8_t before = 0xff, after = 0xff;
+    int rc = open_maps(&m, 1);
+    if (rc) {
+        if (text && cap) snprintf(text, cap, "clear refused: open=%d find=%d", rc, m.find);
+        unmap_all(&m);
+        return rc;
+    }
+    if (m.f.owner != m.a.ee) {
+        if (text && cap) snprintf(text, cap, "clear refused: apid %d is owned by EE %d", m.f.apid, m.f.owner);
+        unmap_all(&m);
+        return 5;
+    }
+    rc = br_clear_bootloader(m.obs, m.chn, &m.a, m.f.apid, &before, &after);
+    if (text && cap) snprintf(text, cap, "clear: cell %02x -> %02x rc=%d", before, after, rc);
+    unmap_all(&m);
+    return rc ? 10 + rc : 0;
+}
+
 void boot_reset_psci_emergency(void) {
     psci(PsciSystemReset, 0);
+}
+
+extern void boot_log_panic_flush(void) __attribute__((weak_import));
+
+static int fuxi_pe_halt_restart(unsigned int type) {
+    if (type == kPEPanicRestartCPU || type == kPEPanicSync || type == kPEPanicRestartCPUNoCallouts) {
+        if (&boot_log_panic_flush) boot_log_panic_flush();
+        boot_reset_psci_emergency();
+        return 0;
+    }
+    if (type == kPERestartCPU) {
+        boot_reset_watchdog_stop();
+        (void)boot_reset_clear_bootloader(NULL, 0);
+        psci(PsciSystemReset, 0);
+        return 0;
+    }
+    if (type == kPEHaltCPU) {
+        boot_reset_watchdog_stop();
+        (void)boot_reset_clear_bootloader(NULL, 0);
+        psci(PsciSystemOff, 0);
+        return 0;
+    }
+    return 0;
+}
+
+void boot_reset_register_halt_restart(void) {
+    PE_halt_restart = fuxi_pe_halt_restart;
 }

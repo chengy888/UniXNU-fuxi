@@ -33,6 +33,7 @@ extern void boot_reset_watchdog_stop(void) __attribute__((weak_import));
 extern int boot_reset_bootloader(char *, unsigned) __attribute__((weak_import));
 extern int boot_reset_wdt_active(void) __attribute__((weak_import));
 extern void boot_reset_psci_emergency(void) __attribute__((weak_import));
+extern void boot_reset_register_halt_restart(void) __attribute__((weak_import));
 extern int reboot_kernel(int howto, char *message);
 
 extern volatile int32_t native_dpu9_stats[8] __attribute__((weak_import));
@@ -151,24 +152,35 @@ static void fuxi_clean_reboot_thread(void *arg, wait_result_t wr) {
     reboot_kernel(0 /* RB_AUTOBOOT */, (char *)"autoreset");
 }
 
-// EARLY_BOOT arms PMIC SDAM bootloader-reason and Gunyah WDT only when opt-in
-// autoreset=<seconds> (or uefi-watchdog=1) is passed; normal boots stay untouched.
+static uint32_t gPanicFastboot = 1u;
+volatile uint32_t fuxi_panic_fastboot_armed = 0u;
+
+// EARLY_BOOT arms PMIC SDAM bootloader-reason (0x02), Gunyah 30s hardware watchdog
+// (pinged every 10s, suspended/resumed cleanly across sleep), and PE_halt_restart so any
+// kernel panic or hard hang automatically resets straight into fastboot. Enabled by default
+// (panic-fastboot=1); pass panic-fastboot=0 to disable.
 static void fuxi_boot_reset_arm(void) {
     if (__atomic_exchange_n(&gResetArmed, 1, __ATOMIC_ACQ_REL)) return;
-    uint32_t autoreset = 0u, inherited = 0u, clean = 1u;
+    uint32_t autoreset = 0u, inherited = 0u, clean = 1u, panicFastboot = 1u;
     PE_parse_boot_argn("autoreset", &autoreset, sizeof(autoreset));
     PE_parse_boot_argn("uefi-watchdog", &inherited, sizeof(inherited));
     PE_parse_boot_argn("autoreset-clean", &clean, sizeof(clean));
+    PE_parse_boot_argn("panic-fastboot", &panicFastboot, sizeof(panicFastboot));
     gAutoresetSec = autoreset;
     gAutoresetClean = clean ? 1u : 0u;
-    if (!autoreset && !inherited) return;
+    gPanicFastboot = panicFastboot ? 1u : 0u;
+    if (!autoreset && !inherited && !panicFastboot) return;
     if (&boot_reset_probe && boot_reset_probe(gResetProbeText, sizeof(gResetProbeText)) == 0) {
         gResetWritable = 1;
-        if (autoreset && &boot_reset_mark_bootloader) {
+        if ((autoreset || panicFastboot) && &boot_reset_mark_bootloader) {
             (void)boot_reset_mark_bootloader(gResetMarkText, sizeof(gResetMarkText));
         }
         if (&boot_reset_watchdog) {
             (void)boot_reset_watchdog(autoreset ? autoreset + 30u : 0u, gResetWdtText, sizeof(gResetWdtText));
+        }
+        if (panicFastboot && &boot_reset_register_halt_restart) {
+            boot_reset_register_halt_restart();
+            __atomic_store_n(&fuxi_panic_fastboot_armed, 1u, __ATOMIC_RELEASE);
         }
     }
 }
@@ -509,8 +521,7 @@ void boot_log_panic_flush(void) {
         (void)native_ufs_log_write(0u, 1u, gHdr);
         (void)native_ufs_log_sync();
     }
-    if (gAutoresetSec > 0u && gResetWritable &&
-        (!&boot_reset_wdt_active || !boot_reset_wdt_active()) &&
+    if ((gPanicFastboot || gAutoresetSec > 0u) && gResetWritable &&
         &boot_reset_psci_emergency) {
         boot_reset_psci_emergency();
     }
